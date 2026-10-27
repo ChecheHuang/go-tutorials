@@ -89,14 +89,16 @@
 type User struct {
     ID       uint   `json:"id" gorm:"primaryKey"`
     Username string `json:"username" gorm:"uniqueIndex;size:50;not null"`
+    // ... Email
     Password string `json:"-" gorm:"not null"` // json:"-" 隱藏密碼
+    // ... CreatedAt、UpdatedAt
 }
 
-// 請求結構：用 binding tag 做輸入驗證
+// 請求結構：用 binding tag 做輸入驗證（example tag 只給 Swagger 當範例值）
 type RegisterRequest struct {
-    Username string `json:"username" binding:"required,min=3,max=50"`
-    Email    string `json:"email" binding:"required,email"`
-    Password string `json:"password" binding:"required,min=6,max=100"`
+    Username string `json:"username" binding:"required,min=3,max=50" example:"newuser"`
+    Email    string `json:"email" binding:"required,email" example:"newuser@example.com"`
+    Password string `json:"password" binding:"required,min=6,max=100" example:"password123"`
 }
 
 // Repository 介面：定義在 domain 層，由外層實作
@@ -164,19 +166,33 @@ func (r *articleRepository) FindByID(ctx context.Context, id uint) (*domain.Arti
 
 // 分頁查詢：先 Count 總數，再 Offset + Limit 取資料
 func (r *articleRepository) FindAll(ctx context.Context, query domain.ArticleQuery) ([]domain.Article, int64, error) {
+    var articles []domain.Article
+    var total int64
+
+    // ... Page / PageSize 預設值（1 / 10）
+
     db := r.db.WithContext(ctx).Model(&domain.Article{})
+
     if query.Search != "" {
         searchPattern := "%" + query.Search + "%"
         db = db.Where("title LIKE ? OR content LIKE ?", searchPattern, searchPattern)
     }
 
-    var total int64
-    db.Count(&total)
+    if query.UserID > 0 {
+        db = db.Where("user_id = ?", query.UserID)
+    }
+
+    if err := db.Count(&total).Error; err != nil {
+        return nil, 0, err
+    }
 
     offset := (query.Page - 1) * query.PageSize
-    var articles []domain.Article
-    err := db.Preload("User").Order("created_at DESC").
-        Offset(offset).Limit(query.PageSize).Find(&articles).Error
+    err := db.Preload("User").
+        Order("created_at DESC").
+        Offset(offset).
+        Limit(query.PageSize).
+        Find(&articles).Error
+
     return articles, total, err
 }
 ```
@@ -221,6 +237,8 @@ func (r *articleRepository) FindAll(ctx context.Context, query domain.ArticleQue
 // ctx 放第一個參數：usecase 自己不用它，但要原封不動交給 repository
 type ArticleUsecase interface {
     Create(ctx context.Context, userID uint, req domain.CreateArticleRequest) (*domain.Article, error)
+    GetByID(ctx context.Context, id uint) (*domain.Article, error)
+    GetAll(ctx context.Context, query domain.ArticleQuery) ([]domain.Article, int64, error)
     Update(ctx context.Context, id, userID uint, req domain.UpdateArticleRequest) (*domain.Article, error)
     Delete(ctx context.Context, id, userID uint) error
 }
@@ -248,13 +266,17 @@ func (u *articleUsecase) Update(ctx context.Context, id, userID uint, req domain
 ```
 
 ```go
-// apperror：用 Sentinel Error + Wrap 模式統一錯誤處理
+// pkg/apperror/error.go：用 Sentinel Error + Wrap 模式統一錯誤處理
 var (
     ErrNotFound     = errors.New("資源不存在")
-    ErrForbidden    = errors.New("無權限")
     ErrUnauthorized = errors.New("未授權")
+    ErrForbidden    = errors.New("無權限")
+    ErrConflict     = errors.New("資源衝突")
+    ErrInternal     = errors.New("內部錯誤")
+    ErrBadRequest   = errors.New("請求參數錯誤")
 )
 
+// Wrap 用 fmt.Errorf %w 包裝錯誤，保留錯誤鏈
 func Wrap(sentinel error, format string, args ...any) error {
     msg := fmt.Sprintf(format, args...)
     return fmt.Errorf("%s: %w", msg, sentinel)
@@ -265,13 +287,21 @@ func HTTPStatus(err error) int {
     switch {
     case errors.Is(err, ErrNotFound):
         return http.StatusNotFound
+    case errors.Is(err, ErrUnauthorized):
+        return http.StatusUnauthorized
     case errors.Is(err, ErrForbidden):
         return http.StatusForbidden
+    case errors.Is(err, ErrConflict):
+        return http.StatusConflict
+    case errors.Is(err, ErrBadRequest):
+        return http.StatusBadRequest
     default:
         return http.StatusInternalServerError
     }
 }
 ```
+
+`apperror.Wrap(apperror.ErrNotFound, "文章 ID=%d", 42)` 的錯誤訊息是 `文章 ID=42: 資源不存在`，錯誤鏈裡保留著 `ErrNotFound`，所以 `errors.Is(err, apperror.ErrNotFound)` 為 true。專案中的對應：找不到 → `ErrNotFound`（404）、登入失敗 → `ErrUnauthorized`（401）、改別人的文章 / 留言 → `ErrForbidden`（403）、重複註冊 → `ErrConflict`（409）、資料庫寫入失敗 → `ErrInternal`（500）。
 
 **設計決策解析：**
 
@@ -339,22 +369,38 @@ func (h *ArticleHandler) Create(c *gin.Context) {
 ```
 
 ```go
-// 路由群組：公開路由 vs 需要認證的路由
+// internal/handler/error_helper.go：所有 handler 共用的錯誤出口
+func handleError(c *gin.Context, err error) {
+    status := apperror.HTTPStatus(err)     // errors.Is 判斷哨兵錯誤 → 狀態碼
+    response.Error(c, status, err.Error()) // message 是 Wrap 組出的完整訊息
+}
+```
+
+```go
+// 路由群組：公開路由 vs 需要認證的路由（router.go 節錄）
 v1 := r.Group("/api/v1")
+{
+    // 公開路由：任何人都能存取
+    auth := v1.Group("/auth")
+    {
+        auth.POST("/register", userHandler.Register)
+        auth.POST("/login", userHandler.Login)
+    }
 
-// 公開路由：任何人都能存取
-auth := v1.Group("/auth")
-auth.POST("/register", userHandler.Register)
-auth.POST("/login", userHandler.Login)
+    // 受保護路由：需要 JWT Token
+    authenticated := v1.Group("")
+    authenticated.Use(middleware.JWTAuth(cfg))
+    {
+        authenticated.GET("/auth/profile", userHandler.GetProfile)
+        authenticated.POST("/articles", articleHandler.Create)
+        // ... PUT/DELETE /articles/:id、POST /articles/:id/comments、PUT/DELETE /comments/:id
+    }
 
-// 受保護路由：需要 JWT Token
-authenticated := v1.Group("")
-authenticated.Use(middleware.JWTAuth(cfg))
-authenticated.POST("/articles", articleHandler.Create)
-
-// 只讀路由：不需要認證
-v1.GET("/articles", articleHandler.GetAll)
-v1.GET("/articles/:id", articleHandler.GetByID)
+    // 只讀路由：不需要認證
+    v1.GET("/articles", articleHandler.GetAll)
+    v1.GET("/articles/:id", articleHandler.GetByID)
+    v1.GET("/articles/:id/comments", commentHandler.GetByArticleID)
+}
 ```
 
 ```go
@@ -376,6 +422,10 @@ type Response struct {
 2. **為什麼要統一 Response 格式？**
    前端開發者只需要記住一種回應結構。不管是成功還是失敗，`code` 和 `message` 一定有，
    `data` 在成功時才出現。這樣前端可以寫統一的錯誤處理邏輯。
+   例如成功是 `{"code":201,"message":"created","data":{...}}`，找不到是 `{"code":404,"message":"文章 ID=9999: 資源不存在"}`。
+
+   handler 裡只有「綁定 / 解析參數失敗」會直接呼叫 `response.BadRequest`；usecase 回來的錯誤一律交給 `handleError`，
+   不在 handler 裡手動判斷該回 404 還是 403。
 
 3. **為什麼讀取文章不需要認證，但建立文章需要？**
    這是常見的部落格設計：任何人都能瀏覽文章（推廣內容），
@@ -415,23 +465,42 @@ func JWTAuth(cfg *config.Config) gin.HandlerFunc {
         // 解析 Bearer Token
         parts := strings.SplitN(authHeader, " ", 2)
         if len(parts) != 2 || parts[0] != "Bearer" {
-            response.Unauthorized(c, "Token 格式錯誤")
+            response.Unauthorized(c, "Token 格式錯誤，請使用 Bearer <token>")
             c.Abort()
             return
         }
 
+        tokenString := parts[1]
+
         // 驗證 JWT 簽名與有效期
-        token, err := jwt.Parse(parts[1], func(token *jwt.Token) (interface{}, error) {
+        token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
             if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
                 return nil, jwt.ErrSignatureInvalid  // 防止演算法替換攻擊
             }
             return []byte(cfg.JWT.Secret), nil
         })
 
-        // 提取 user_id 存入 Gin Context，供 handler 使用
-        claims := token.Claims.(jwt.MapClaims)
-        userID := uint(claims["user_id"].(float64))
-        c.Set("user_id", userID)
+        if err != nil || !token.Valid {
+            response.Unauthorized(c, "Token 無效或已過期")
+            c.Abort()
+            return
+        }
+
+        // 提取 user_id 存入 Gin Context，供 handler 使用（型別斷言用 ok 接住，不會 panic）
+        claims, ok := token.Claims.(jwt.MapClaims)
+        if !ok {
+            response.Unauthorized(c, "Token 解析失敗")
+            c.Abort()
+            return
+        }
+
+        userIDFloat, ok := claims["user_id"].(float64) // JWT 的數字解析後是 float64
+        if !ok {
+            response.Unauthorized(c, "Token 中缺少有效的 user_id")
+            c.Abort()
+            return
+        }
+        c.Set("user_id", uint(userIDFloat))
 
         c.Next()  // 驗證通過，繼續執行下一個 handler
     }
@@ -483,23 +552,54 @@ func Load() *Config {
     v.SetConfigName("config")
     v.SetConfigType("yaml")
     v.AddConfigPath(".")
+    v.AddConfigPath("./config")
 
     // 預設值：確保即使沒有設定檔也能啟動
     v.SetDefault("server.port", "8080")
+    v.SetDefault("database.dsn", "blog.db")
+    v.SetDefault("database.max_open_conns", 10)
     v.SetDefault("jwt.secret", "my-secret-key-change-in-production")
+    // ... 其他預設值
 
-    // 環境變數覆蓋：部署時用環境變數覆蓋設定
+    // 環境變數覆蓋：database.max_open_conns → DATABASE_MAX_OPEN_CONNS
     v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
     v.AutomaticEnv()
 
-    v.ReadInConfig()  // 找不到檔案也不 panic
-    // ...
+    // 讀取設定檔（找不到也沒關係，用預設值 + 環境變數）
+    if err := v.ReadInConfig(); err != nil {
+        log.Printf("[設定] 未找到 config.yaml，使用預設值與環境變數")
+    }
+
+    // ... 非 debug 模式下 JWT secret 太短或仍是預設值 → log.Fatalf
+    // ... 組出 &Config{...}
 }
+```
+
+```yaml
+# config.yaml（節錄）
+server:
+  port: "8080"
+  mode: "debug"    # debug / release / test
+
+database:
+  dsn: "blog.db"   # SQLite 檔案路徑
+  max_open_conns: 10       # 連線池上限（第 48 課）
+  max_idle_conns: 10
+  conn_max_lifetime: "30m"
+
+log:
+  level: "info"    # debug / info / warn / error
+  format: "text"   # json / text（生產環境建議用 json）
 ```
 
 ```go
 // Logger：基於 Go 1.21+ 的 slog，支援 JSON 與 Text 格式
 func Init(level, format string) {
+    var logLevel slog.Level
+    // ... 依 level 字串設定 slog.LevelDebug / LevelInfo / LevelWarn / LevelError
+
+    opts := &slog.HandlerOptions{Level: logLevel}
+
     var handler slog.Handler
     if strings.ToLower(format) == "json" {
         handler = slog.NewJSONHandler(os.Stdout, opts)  // 生產環境用 JSON
@@ -559,9 +659,16 @@ func (c *NoOpCache) Get(_ context.Context, _ string, _ any) error {
 
 ```go
 // 裝飾器模式：在原有 Repository 外面包一層快取
+const articleCacheTTL = 5 * time.Minute
+
 type CachedArticleRepository struct {
     repo  domain.ArticleRepository  // 被裝飾的原始 Repository
     cache cache.Cache
+}
+
+// 回傳 domain.ArticleRepository：對使用方來說跟未包裝的 Repository 沒有差別
+func NewCachedArticleRepository(repo domain.ArticleRepository, c cache.Cache) domain.ArticleRepository {
+    return &CachedArticleRepository{repo: repo, cache: c}
 }
 
 func (r *CachedArticleRepository) FindByID(ctx context.Context, id uint) (*domain.Article, error) {
@@ -570,7 +677,10 @@ func (r *CachedArticleRepository) FindByID(ctx context.Context, id uint) (*domai
     // 1. 先查快取
     var cached domain.Article
     if err := r.cache.Get(ctx, key, &cached); err == nil {
+        slog.Debug("快取命中", "key", key)
         return &cached, nil  // 快取命中，直接回傳
+    } else if err != redis.Nil {
+        slog.Warn("快取讀取失敗，改從資料庫查詢", "key", key, "error", err)
     }
 
     // 2. 快取未命中，查資料庫
@@ -580,7 +690,10 @@ func (r *CachedArticleRepository) FindByID(ctx context.Context, id uint) (*domai
     }
 
     // 3. 寫入快取（失敗不影響回傳）
-    r.cache.Set(ctx, key, article, 5*time.Minute)
+    if err := r.cache.Set(ctx, key, article, articleCacheTTL); err != nil {
+        slog.Warn("快取寫入失敗", "key", key, "error", err)
+    }
+
     return article, nil
 }
 
@@ -590,7 +703,8 @@ func (r *CachedArticleRepository) Update(ctx context.Context, article *domain.Ar
         return err
     }
     // DB 已經更新成功，就算 client 這時斷線也要清掉舊快取，所以用 WithoutCancel 斷開取消訊號
-    r.cache.Delete(context.WithoutCancel(ctx), fmt.Sprintf("article:%d", article.ID))
+    key := fmt.Sprintf("article:%d", article.ID)
+    r.cache.Delete(context.WithoutCancel(ctx), key)
     return nil
 }
 ```
@@ -666,6 +780,9 @@ func Metrics() gin.HandlerFunc {
     return func(c *gin.Context) {
         start := time.Now()
         path := c.FullPath()  // 用路由模板而非實際路徑，避免高基數問題
+        if path == "" {
+            path = "unknown"  // 沒有對應路由（404）時，全部歸到同一個 label
+        }
 
         httpActiveConnections.Inc()
         defer httpActiveConnections.Dec()
@@ -720,16 +837,26 @@ func Metrics() gin.HandlerFunc {
 FROM golang:1.26-alpine AS builder
 WORKDIR /app
 COPY go.mod go.sum ./
-RUN go mod download                   # 利用 Docker 快取層
+RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -o /app/server ./cmd/server/  # 純 Go SQLite，不需要 CGO
+# glebarez/sqlite（底層 modernc.org/sqlite）是純 Go 實作，不需要 CGO
+RUN CGO_ENABLED=0 go build -o /app/server ./cmd/server/
 
 # 階段 2：執行（使用最小化的 Alpine 映像）
 FROM alpine:3.19
 RUN apk add --no-cache ca-certificates
+WORKDIR /app
 COPY --from=builder /app/server .
 COPY --from=builder /app/config.yaml .
+RUN mkdir -p /app/data
+
+# 用環境變數覆蓋 config.yaml（鍵名：server.mode → SERVER_MODE）
 ENV SERVER_MODE=release
+ENV DATABASE_DSN=/app/data/blog.db
+ENV SERVER_PORT=8080
+ENV LOG_FORMAT=json
+ENV LOG_LEVEL=info
+
 EXPOSE 8080
 CMD ["./server"]
 ```
@@ -739,10 +866,15 @@ CMD ["./server"]
 services:
   blog-api:
     build: .
+    container_name: blog-api
     ports:
       - "8080:8080"
     environment:
+      - SERVER_MODE=release
+      - DATABASE_DSN=/app/data/blog.db
       - JWT_SECRET=please-change-this-in-production
+      - JWT_EXPIRATION=24h
+      - SERVER_PORT=8080
     volumes:
       - blog-data:/app/data   # 持久化 SQLite 資料
     restart: unless-stopped
@@ -750,6 +882,8 @@ services:
 volumes:
   blog-data:  # Named Volume，容器刪除後資料不會消失
 ```
+
+> 環境變數名稱由設定鍵轉換而來（`server.mode` → `SERVER_MODE`、`database.dsn` → `DATABASE_DSN`）。因為是 release 模式，`JWT_SECRET` 必須至少 32 字元且不是預設值，否則容器啟動就會結束。
 
 **設計決策解析：**
 
@@ -791,9 +925,9 @@ volumes:
                     │  ┌─────────┐ ┌────────┐ ┌───────────┐  │
                     │  │ Metrics │ │ Logger │ │ Recovery  │  │
                     │  └─────────┘ └────────┘ └───────────┘  │
-                    │  ┌─────────┐ ┌──────────────────────┐  │
-                    │  │  CORS   │ │     JWT Auth         │  │
-                    │  └─────────┘ └──────────────────────┘  │
+                    │  ┌───────────┐ ┌────────┐ ┌─────────┐  │
+                    │  │ BodyLimit │ │  CORS  │ │JWT Auth │  │
+                    │  └───────────┘ └────────┘ └─────────┘  │
                     └───────────────────┬─────────────────────┘
                                         │
                                         ▼
@@ -848,16 +982,18 @@ volumes:
 ```
 1. POST /api/v1/articles  (帶 JWT Token)
 2. → Metrics 中介層記錄開始時間
-3. → Logger 中介層記錄請求資訊
-4. → CORS 中介層設定跨域 Header
-5. → JWT 中介層驗證 Token，提取 user_id
-6. → ArticleHandler.Create 綁定 JSON、呼叫 usecase
-7. → ArticleUsecase.Create 建立文章實體
-8. → CachedArticleRepository.Create 直接委派給底層
-9. → articleRepository.Create 用 GORM 寫入 SQLite
-10. ← 逐層回傳 Article 資料
-11. ← response.Created 回傳 201 JSON
-12. ← Metrics 中介層記錄請求時間和狀態碼
+3. → Logger 中介層記下 method / path
+4. → Recovery 中介層設好 defer recover()
+5. → BodyLimit 中介層限制 body 最大 1MB
+6. → CORS 中介層設定跨域 Header
+7. → JWT 中介層驗證 Token，提取 user_id
+8. → ArticleHandler.Create 綁定 JSON、呼叫 usecase
+9. → ArticleUsecase.Create 建立文章實體
+10. → CachedArticleRepository.Create 直接委派給底層
+11. → articleRepository.Create 用 GORM 在交易中寫入 SQLite
+12. ← usecase 再用 FindByID 讀回含作者的 Article（寫入失敗時回傳 `apperror.Wrap(apperror.ErrInternal, ...)`，handler 經 handleError 回 500）
+13. ← response.Created 回傳 201 JSON
+14. ← Logger 用 slog 輸出這次請求的狀態碼與耗時；Metrics 記錄請求時間和狀態碼
 ```
 
 ---
@@ -903,7 +1039,7 @@ volumes:
 | 依賴注入 | NestJS `@Injectable()` + Module，執行期容器自動組裝 | `main.go` 手動 `NewXxx(...)` 一層層傳；沒有容器、沒有裝飾器 |
 | Repository 抽象 | `interface ArticleRepository` + `class ... implements` | `domain.ArticleRepository` 介面，**隱式實作**（不寫 implements） |
 | 錯誤處理 | `throw new NotFoundException()`，由 Exception Filter / error middleware 接住 | 回傳 `apperror.Wrap(apperror.ErrNotFound, ...)`，handler 用 `errors.Is` 對應狀態碼 |
-| 統一回應 | NestJS Interceptor 包 `{ code, message, data }` | `pkg/response` 的 `Success` / `Error` / `Paginated` 函式，handler 自己呼叫 |
+| 統一回應 | NestJS Interceptor 包 `{ code, message, data }` | `pkg/response` 的 `Success` / `Created` / `Paginated` 函式，handler 自己呼叫；錯誤經 `handleError` → `response.Error` |
 | 認證 | `jsonwebtoken` 的 `sign` / `verify` + Passport `JwtStrategy` / Guard | `golang-jwt/jwt/v5` + `middleware.JWTAuth`，用 `c.Set("user_id")` 傳下去 |
 | 密碼雜湊 | `bcrypt.hash(pw, 10)` / `bcrypt.compare`（async） | `bcrypt.GenerateFromPassword` / `CompareHashAndPassword`（同步） |
 | Middleware | `app.use((req, res, next) => ...)` | `func(c *gin.Context) { ...; c.Next() }`，中斷要 `c.Abort()` |
@@ -955,10 +1091,10 @@ export class PrismaArticleRepository implements ArticleRepository {
 ```go
 // Go：Gin + GORM + binding（節錄自本專案）
 
-// domain/article.go —— 驗證規則寫在 tag
+// domain/article.go —— 驗證規則寫在 tag（example 只給 Swagger 用）
 type CreateArticleRequest struct {
-	Title   string `json:"title" binding:"required,min=1,max=200"`
-	Content string `json:"content" binding:"required,min=1"`
+	Title   string `json:"title" binding:"required,min=1,max=200" example:"我的第一篇文章"`
+	Content string `json:"content" binding:"required,min=1" example:"這是文章的內容，支援很長的文字..."`
 }
 
 // handler/article_handler.go
@@ -968,8 +1104,9 @@ func (h *ArticleHandler) Create(c *gin.Context) {
 		response.BadRequest(c, "請求參數驗證失敗："+err.Error())
 		return
 	}
-	// ctx 取自 request，user_id 由 JWT middleware 塞進來
-	article, err := h.articleUsecase.Create(c.Request.Context(), c.GetUint("user_id"), req)
+	userID := c.GetUint("user_id") // 由 JWT middleware 塞進來
+	// ctx 取自 request
+	article, err := h.articleUsecase.Create(c.Request.Context(), userID, req)
 	if err != nil {
 		handleError(c, err) // errors.Is 判斷種類 → 狀態碼
 		return
@@ -979,7 +1116,11 @@ func (h *ArticleHandler) Create(c *gin.Context) {
 
 // usecase/article_usecase.go
 func (u *articleUsecase) Create(ctx context.Context, userID uint, req domain.CreateArticleRequest) (*domain.Article, error) {
-	article := &domain.Article{Title: req.Title, Content: req.Content, UserID: userID}
+	article := &domain.Article{
+		Title:   req.Title,
+		Content: req.Content,
+		UserID:  userID,
+	}
 	if err := u.articleRepo.Create(ctx, article); err != nil {
 		return nil, apperror.Wrap(apperror.ErrInternal, "建立文章失敗")
 	}
@@ -996,9 +1137,10 @@ func (r *articleRepository) Create(ctx context.Context, article *domain.Article)
 	})
 }
 
-// main.go —— 沒有容器，自己接線
+// main.go —— 沒有容器，自己接線（中間多包一層快取裝飾器）
 articleRepo := repository.NewArticleRepository(db)
-articleUsecase := usecase.NewArticleUsecase(articleRepo)
+cachedArticleRepo := repository.NewCachedArticleRepository(articleRepo, appCache)
+articleUsecase := usecase.NewArticleUsecase(cachedArticleRepo)
 articleHandler := handler.NewArticleHandler(articleUsecase)
 ```
 

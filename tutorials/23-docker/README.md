@@ -91,16 +91,20 @@ RUN apk add --no-cache ca-certificates
 WORKDIR /app
 
 COPY --from=builder /app/server .
-# 從 builder 階段複製編譯好的二進位檔
-# 只複製這一個檔案！不需要原始碼和 Go 工具鏈
+COPY --from=builder /app/config.yaml .
+# 從 builder 階段複製編譯好的二進位檔和設定檔
+# 不需要原始碼和 Go 工具鏈
 
 RUN mkdir -p /app/data
 # 建立資料目錄
 
-ENV GIN_MODE=release
-ENV DB_DSN=/app/data/blog.db
+ENV SERVER_MODE=release
+ENV DATABASE_DSN=/app/data/blog.db
 ENV SERVER_PORT=8080
-# 設定環境變數
+ENV LOG_FORMAT=json
+ENV LOG_LEVEL=info
+# 設定環境變數，覆蓋 config.yaml 的預設值
+# 名稱由設定鍵轉換而來：server.mode → SERVER_MODE、database.dsn → DATABASE_DSN
 
 EXPOSE 8080
 # 聲明容器使用的埠號（文件性質，不會自動開放）
@@ -128,8 +132,11 @@ services:
     ports:
       - "8080:8080"                   # 主機埠:容器埠
     environment:                      # 環境變數
-      - GIN_MODE=release
-      - JWT_SECRET=change-me
+      - SERVER_MODE=release
+      - DATABASE_DSN=/app/data/blog.db
+      - JWT_SECRET=please-change-this-in-production   # release 模式要求至少 32 字元
+      - JWT_EXPIRATION=24h
+      - SERVER_PORT=8080
     volumes:
       - blog-data:/app/data           # 掛載資料卷（持久化）
     restart: unless-stopped           # 自動重啟策略

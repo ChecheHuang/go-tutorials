@@ -48,7 +48,7 @@ func (r *commentRepository) Update(ctx context.Context, comment *domain.Comment)
 	return r.db.WithContext(ctx).Save(comment).Error
 }
 
-// Delete 刪除留言（硬刪除）
+// Delete 刪除留言（Comment 有 DeletedAt 欄位，GORM 會做軟刪除：只填 deleted_at，查詢時自動排除）
 func (r *commentRepository) Delete(ctx context.Context, id uint) error {
 	return r.db.WithContext(ctx).Delete(&domain.Comment{}, id).Error
 }

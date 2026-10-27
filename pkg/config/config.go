@@ -82,7 +82,7 @@ func Load() *Config {
 	v.SetDefault("redis.db", 0)
 	v.SetDefault("redis.enabled", false)
 
-	// 環境變數覆蓋：SERVER_PORT、DB_DSN、JWT_SECRET 等
+	// 環境變數覆蓋：SERVER_PORT、DATABASE_DSN、JWT_SECRET 等（設定鍵的 . 換成 _ 再轉大寫）
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
 
