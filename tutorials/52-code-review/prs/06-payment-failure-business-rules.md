@@ -27,17 +27,17 @@
  	if err != nil {
  		// 熔斷器開啟或其他錯誤
  		slog.Error("支付呼叫失敗（熔斷器）", "order_id", order.ID, "error", err)
-+		w.orderWrite.UpdateStatus(order.ID, domain.OrderFailed)
++		w.orderWrite.UpdateStatus(ctx, order.ID, domain.OrderFailed)
 +		w.notifyOrderStatus(order.ID, domain.OrderFailed)
  		return
  	}
  
  	if resp.Success {
- 		w.orderWrite.UpdateStatus(order.ID, domain.OrderPaid)
+ 		w.orderWrite.UpdateStatus(ctx, order.ID, domain.OrderPaid)
  		w.notifyOrderStatus(order.ID, domain.OrderPaid)
  		slog.Info("訂單支付成功", "order_id", order.ID, "tx_id", resp.TransactionID)
 +	} else {
-+		w.orderWrite.UpdateStatus(order.ID, domain.OrderFailed)
++		w.orderWrite.UpdateStatus(ctx, order.ID, domain.OrderFailed)
 +		w.notifyOrderStatus(order.ID, domain.OrderFailed)
 +		slog.Warn("訂單支付失敗", "order_id", order.ID, "message", resp.Message)
  	}
@@ -55,7 +55,7 @@ func (u *TicketUsecase) GrabTicket(ctx context.Context, cmd domain.OrderCommand)
 	...
 	// 3. 建立 pending 訂單
 	order := &domain.Order{ ... Status: domain.OrderPending }
-	if err := u.orderWrite.Create(order); err != nil { ... }
+	if err := u.orderWrite.Create(ctx, order); err != nil { ... }
 
 	// 4. 發送到 Message Queue
 	u.broker.Publish("order.created", order)
@@ -102,7 +102,7 @@ func (u *TicketUsecase) CompletePayment(ctx context.Context, order *domain.Order
 	if paid {
 		... // 改 paid、WAL Commit
 	}
-	if err := u.orderWrite.UpdateStatus(order.ID, domain.OrderFailed); err != nil {
+	if err := u.orderWrite.UpdateStatus(ctx, order.ID, domain.OrderFailed); err != nil {
 		return err
 	}
 	// 票加回庫存

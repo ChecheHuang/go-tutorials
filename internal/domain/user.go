@@ -3,7 +3,10 @@
 // 教學對應：第 4 課（結構體）、第 13 課（Struct Tags）、第 18 課（JWT 認證）
 package domain
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // User 定義使用者實體
 type User struct {
@@ -37,7 +40,7 @@ type LoginResponse struct {
 // UserRepository 定義使用者的資料存取介面
 // Clean Architecture 中，此介面定義在 domain 層，由 repository 層實作
 type UserRepository interface {
-	Create(user *User) error                 // 建立使用者
-	FindByID(id uint) (*User, error)         // 根據 ID 查詢使用者
-	FindByEmail(email string) (*User, error) // 根據 Email 查詢使用者
+	Create(ctx context.Context, user *User) error                 // 建立使用者
+	FindByID(ctx context.Context, id uint) (*User, error)         // 根據 ID 查詢使用者
+	FindByEmail(ctx context.Context, email string) (*User, error) // 根據 Email 查詢使用者
 }

@@ -14,19 +14,20 @@
 ## Diff
 
 ```diff
-@@ func seedEvents(db *gorm.DB, uc *usecase.TicketUsecase) {
+@@ func seedEvents(ctx context.Context, db *gorm.DB, uc *usecase.TicketUsecase) {
+ 	db = db.WithContext(ctx)
  	var count int64
  	db.Model(&domain.Event{}).Count(&count)
  	if count > 0 {
  		var events []domain.Event
  		db.Find(&events)
  		for _, e := range events {
--			uc.InitStock(context.Background(), e.ID, e.TotalTickets)
+-			uc.InitStock(ctx, e.ID, e.TotalTickets)
 +			// 重啟時扣掉已售出的票
 +			var sold int64
 +			db.Model(&domain.Order{}).Where("event_id = ? AND status != ?", e.ID, domain.OrderCancelled).Count(&sold)
 +			remaining := e.TotalTickets - int(sold)
-+			uc.InitStock(context.Background(), e.ID, remaining)
++			uc.InitStock(ctx, e.ID, remaining)
  		}
  		return
  	}

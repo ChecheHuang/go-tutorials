@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -26,7 +27,7 @@ func newMockUserRepository() *mockUserRepository {
 	}
 }
 
-func (m *mockUserRepository) Create(user *domain.User) error {
+func (m *mockUserRepository) Create(_ context.Context, user *domain.User) error {
 	if _, exists := m.users[user.Email]; exists {
 		return errors.New("duplicate email")
 	}
@@ -36,7 +37,7 @@ func (m *mockUserRepository) Create(user *domain.User) error {
 	return nil
 }
 
-func (m *mockUserRepository) FindByID(id uint) (*domain.User, error) {
+func (m *mockUserRepository) FindByID(_ context.Context, id uint) (*domain.User, error) {
 	for _, user := range m.users {
 		if user.ID == id {
 			return user, nil
@@ -45,7 +46,7 @@ func (m *mockUserRepository) FindByID(id uint) (*domain.User, error) {
 	return nil, errors.New("user not found")
 }
 
-func (m *mockUserRepository) FindByEmail(email string) (*domain.User, error) {
+func (m *mockUserRepository) FindByEmail(_ context.Context, email string) (*domain.User, error) {
 	user, exists := m.users[email]
 	if !exists {
 		return nil, errors.New("user not found")
@@ -67,7 +68,7 @@ func TestUserUsecase_Register(t *testing.T) {
 		repo := newMockUserRepository()
 		uc := NewUserUsecase(repo, testConfig())
 
-		user, err := uc.Register(domain.RegisterRequest{
+		user, err := uc.Register(t.Context(), domain.RegisterRequest{
 			Username: "testuser",
 			Email:    "test@example.com",
 			Password: "password123",
@@ -89,10 +90,10 @@ func TestUserUsecase_Register(t *testing.T) {
 			Password: "password123",
 		}
 
-		_, err := uc.Register(req)
+		_, err := uc.Register(t.Context(), req)
 		require.NoError(t, err)
 
-		_, err = uc.Register(req)
+		_, err = uc.Register(t.Context(), req)
 		assert.Error(t, err)
 		assert.True(t, errors.Is(err, apperror.ErrConflict), "應該是 ErrConflict，但得到：%v", err)
 	})
@@ -102,7 +103,7 @@ func TestUserUsecase_Login(t *testing.T) {
 	setup := func() UserUsecase {
 		repo := newMockUserRepository()
 		uc := NewUserUsecase(repo, testConfig())
-		uc.Register(domain.RegisterRequest{
+		uc.Register(t.Context(), domain.RegisterRequest{
 			Username: "testuser",
 			Email:    "test@example.com",
 			Password: "password123",
@@ -113,7 +114,7 @@ func TestUserUsecase_Login(t *testing.T) {
 	t.Run("登入成功", func(t *testing.T) {
 		uc := setup()
 
-		resp, err := uc.Login(domain.LoginRequest{
+		resp, err := uc.Login(t.Context(), domain.LoginRequest{
 			Email:    "test@example.com",
 			Password: "password123",
 		})
@@ -126,7 +127,7 @@ func TestUserUsecase_Login(t *testing.T) {
 	t.Run("密碼錯誤回傳 ErrUnauthorized", func(t *testing.T) {
 		uc := setup()
 
-		_, err := uc.Login(domain.LoginRequest{
+		_, err := uc.Login(t.Context(), domain.LoginRequest{
 			Email:    "test@example.com",
 			Password: "wrong-password",
 		})
@@ -138,7 +139,7 @@ func TestUserUsecase_Login(t *testing.T) {
 	t.Run("使用者不存在回傳 ErrUnauthorized", func(t *testing.T) {
 		uc := setup()
 
-		_, err := uc.Login(domain.LoginRequest{
+		_, err := uc.Login(t.Context(), domain.LoginRequest{
 			Email:    "nonexistent@example.com",
 			Password: "password",
 		})
@@ -152,7 +153,7 @@ func TestUserUsecase_GetByID(t *testing.T) {
 	repo := newMockUserRepository()
 	uc := NewUserUsecase(repo, testConfig())
 
-	registered, err := uc.Register(domain.RegisterRequest{
+	registered, err := uc.Register(t.Context(), domain.RegisterRequest{
 		Username: "testuser",
 		Email:    "test@example.com",
 		Password: "password123",
@@ -160,13 +161,13 @@ func TestUserUsecase_GetByID(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("找到使用者", func(t *testing.T) {
-		user, err := uc.GetByID(registered.ID)
+		user, err := uc.GetByID(t.Context(), registered.ID)
 		require.NoError(t, err)
 		assert.Equal(t, registered.ID, user.ID)
 	})
 
 	t.Run("使用者不存在回傳 ErrNotFound", func(t *testing.T) {
-		_, err := uc.GetByID(999)
+		_, err := uc.GetByID(t.Context(), 999)
 		assert.Error(t, err)
 		assert.True(t, errors.Is(err, apperror.ErrNotFound))
 	})

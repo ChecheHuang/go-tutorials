@@ -3,6 +3,8 @@ package repository
 // 教學對應：第 10 課（Clean Architecture Repository 層）、第 14 課（GORM CRUD）、第 28 課（資料庫進階）
 
 import (
+	"context"
+
 	"blog-api/internal/domain"
 
 	"gorm.io/gorm"
@@ -20,9 +22,10 @@ func NewArticleRepository(db *gorm.DB) domain.ArticleRepository {
 }
 
 // Create 在交易中建立新文章
-func (r *articleRepository) Create(article *domain.Article) error {
+func (r *articleRepository) Create(ctx context.Context, article *domain.Article) error {
 	// TS: await prisma.$transaction(async (tx) => { ... })。差別：callback 回傳 error 就 rollback、回傳 nil 就 commit，不是靠 throw。
-	return r.db.Transaction(func(tx *gorm.DB) error {
+	// tx 繼承 WithContext 的 ctx：交易途中 request 被取消，交易會中止並 rollback。
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(article).Error; err != nil {
 			return err
 		}
@@ -32,10 +35,10 @@ func (r *articleRepository) Create(article *domain.Article) error {
 }
 
 // FindByID 根據 ID 查詢文章，同時預載入作者與留言資料
-func (r *articleRepository) FindByID(id uint) (*domain.Article, error) {
+func (r *articleRepository) FindByID(ctx context.Context, id uint) (*domain.Article, error) {
 	var article domain.Article
 	// TS: prisma.article.findUnique({ where: { id }, include: { user: true, comments: { include: { user: true } } } })。差別：GORM 用字串指定關聯名稱（"Comments.User"），打錯要到執行期才會發現。
-	err := r.db.Preload("User").Preload("Comments").Preload("Comments.User").First(&article, id).Error
+	err := r.db.WithContext(ctx).Preload("User").Preload("Comments").Preload("Comments.User").First(&article, id).Error
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +46,7 @@ func (r *articleRepository) FindByID(id uint) (*domain.Article, error) {
 }
 
 // FindAll 根據查詢條件回傳文章列表與總筆數
-func (r *articleRepository) FindAll(query domain.ArticleQuery) ([]domain.Article, int64, error) {
+func (r *articleRepository) FindAll(ctx context.Context, query domain.ArticleQuery) ([]domain.Article, int64, error) {
 	var articles []domain.Article
 	var total int64
 
@@ -54,7 +57,7 @@ func (r *articleRepository) FindAll(query domain.ArticleQuery) ([]domain.Article
 		query.PageSize = 10
 	}
 
-	db := r.db.Model(&domain.Article{})
+	db := r.db.WithContext(ctx).Model(&domain.Article{})
 
 	// TS: where: { OR: [{ title: { contains: q } }, { content: { contains: q } }] }。差別：這裡是手寫 SQL 片段 + ? 佔位符（參數化查詢，一樣防 SQL injection）。
 	if query.Search != "" {
@@ -82,12 +85,12 @@ func (r *articleRepository) FindAll(query domain.ArticleQuery) ([]domain.Article
 }
 
 // Update 更新文章
-func (r *articleRepository) Update(article *domain.Article) error {
-	return r.db.Save(article).Error
+func (r *articleRepository) Update(ctx context.Context, article *domain.Article) error {
+	return r.db.WithContext(ctx).Save(article).Error
 }
 
 // Delete 刪除文章（軟刪除，GORM 偵測到 DeletedAt 欄位會自動處理）
 // TS: Prisma 沒有內建軟刪除，要自己加 deletedAt 欄位＋middleware/extension 過濾。差別：GORM 看到 gorm.DeletedAt 欄位就自動把 Delete 變成 UPDATE，查詢也自動過濾。
-func (r *articleRepository) Delete(id uint) error {
-	return r.db.Delete(&domain.Article{}, id).Error
+func (r *articleRepository) Delete(ctx context.Context, id uint) error {
+	return r.db.WithContext(ctx).Delete(&domain.Article{}, id).Error
 }

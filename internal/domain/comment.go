@@ -3,6 +3,7 @@ package domain
 // 教學對應：第 4 課（結構體）、第 14 課（GORM 關聯）
 
 import (
+	"context"
 	"time"
 
 	"gorm.io/gorm"
@@ -32,9 +33,9 @@ type UpdateCommentRequest struct {
 
 // CommentRepository 定義留言的資料存取介面
 type CommentRepository interface {
-	Create(comment *Comment) error
-	FindByID(id uint) (*Comment, error)
-	FindByArticleID(articleID uint) ([]Comment, error) // 取得某篇文章的所有留言
-	Update(comment *Comment) error
-	Delete(id uint) error
+	Create(ctx context.Context, comment *Comment) error
+	FindByID(ctx context.Context, id uint) (*Comment, error)
+	FindByArticleID(ctx context.Context, articleID uint) ([]Comment, error) // 取得某篇文章的所有留言
+	Update(ctx context.Context, comment *Comment) error
+	Delete(ctx context.Context, id uint) error
 }

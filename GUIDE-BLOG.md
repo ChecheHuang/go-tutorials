@@ -100,10 +100,11 @@ type RegisterRequest struct {
 }
 
 // Repository 介面：定義在 domain 層，由外層實作
+// 第一個參數 ctx 帶著 request 的取消訊號與截止時間，一路傳到資料庫
 type UserRepository interface {
-    Create(user *User) error
-    FindByID(id uint) (*User, error)
-    FindByEmail(email string) (*User, error)
+    Create(ctx context.Context, user *User) error
+    FindByID(ctx context.Context, id uint) (*User, error)
+    FindByEmail(ctx context.Context, email string) (*User, error)
 }
 ```
 
@@ -150,9 +151,10 @@ func NewArticleRepository(db *gorm.DB) domain.ArticleRepository {
 }
 
 // Preload 預載入關聯資料，避免 N+1 查詢問題
-func (r *articleRepository) FindByID(id uint) (*domain.Article, error) {
+// WithContext(ctx)：ctx 被取消（例如 client 斷線）時，GORM 會中止查詢並回傳 ctx.Err()
+func (r *articleRepository) FindByID(ctx context.Context, id uint) (*domain.Article, error) {
     var article domain.Article
-    err := r.db.Preload("User").Preload("Comments").Preload("Comments.User").
+    err := r.db.WithContext(ctx).Preload("User").Preload("Comments").Preload("Comments.User").
         First(&article, id).Error
     if err != nil {
         return nil, err
@@ -161,8 +163,8 @@ func (r *articleRepository) FindByID(id uint) (*domain.Article, error) {
 }
 
 // 分頁查詢：先 Count 總數，再 Offset + Limit 取資料
-func (r *articleRepository) FindAll(query domain.ArticleQuery) ([]domain.Article, int64, error) {
-    db := r.db.Model(&domain.Article{})
+func (r *articleRepository) FindAll(ctx context.Context, query domain.ArticleQuery) ([]domain.Article, int64, error) {
+    db := r.db.WithContext(ctx).Model(&domain.Article{})
     if query.Search != "" {
         searchPattern := "%" + query.Search + "%"
         db = db.Where("title LIKE ? OR content LIKE ?", searchPattern, searchPattern)
@@ -216,10 +218,11 @@ func (r *articleRepository) FindAll(query domain.ArticleQuery) ([]domain.Article
 
 ```go
 // Usecase 也定義介面，方便測試時 mock
+// ctx 放第一個參數：usecase 自己不用它，但要原封不動交給 repository
 type ArticleUsecase interface {
-    Create(userID uint, req domain.CreateArticleRequest) (*domain.Article, error)
-    Update(id, userID uint, req domain.UpdateArticleRequest) (*domain.Article, error)
-    Delete(id, userID uint) error
+    Create(ctx context.Context, userID uint, req domain.CreateArticleRequest) (*domain.Article, error)
+    Update(ctx context.Context, id, userID uint, req domain.UpdateArticleRequest) (*domain.Article, error)
+    Delete(ctx context.Context, id, userID uint) error
 }
 
 // 透過建構函式注入依賴的 Repository
@@ -232,8 +235,8 @@ func NewArticleUsecase(articleRepo domain.ArticleRepository) ArticleUsecase {
 }
 
 // 商業規則：只有作者本人可以更新文章
-func (u *articleUsecase) Update(id, userID uint, req domain.UpdateArticleRequest) (*domain.Article, error) {
-    article, err := u.articleRepo.FindByID(id)
+func (u *articleUsecase) Update(ctx context.Context, id, userID uint, req domain.UpdateArticleRequest) (*domain.Article, error) {
+    article, err := u.articleRepo.FindByID(ctx, id)
     if err != nil {
         return nil, apperror.Wrap(apperror.ErrNotFound, "文章 ID=%d", id)
     }
@@ -324,7 +327,8 @@ func (h *ArticleHandler) Create(c *gin.Context) {
 
     userID := c.GetUint("user_id")  // 從 JWT 中介層取得已驗證的使用者 ID
 
-    article, err := h.articleUsecase.Create(userID, req)
+    // c.Request.Context()：client 斷線時會被取消，往下傳到 usecase → repository，資料庫查詢跟著停
+    article, err := h.articleUsecase.Create(c.Request.Context(), userID, req)
     if err != nil {
         handleError(c, err)  // 統一錯誤處理：根據 apperror 類型回傳對應 HTTP 狀態碼
         return
@@ -560,7 +564,7 @@ type CachedArticleRepository struct {
     cache cache.Cache
 }
 
-func (r *CachedArticleRepository) FindByID(id uint) (*domain.Article, error) {
+func (r *CachedArticleRepository) FindByID(ctx context.Context, id uint) (*domain.Article, error) {
     key := fmt.Sprintf("article:%d", id)
 
     // 1. 先查快取
@@ -570,7 +574,7 @@ func (r *CachedArticleRepository) FindByID(id uint) (*domain.Article, error) {
     }
 
     // 2. 快取未命中，查資料庫
-    article, err := r.repo.FindByID(id)
+    article, err := r.repo.FindByID(ctx, id)
     if err != nil {
         return nil, err
     }
@@ -581,11 +585,12 @@ func (r *CachedArticleRepository) FindByID(id uint) (*domain.Article, error) {
 }
 
 // 更新或刪除時，清除對應的快取
-func (r *CachedArticleRepository) Update(article *domain.Article) error {
-    if err := r.repo.Update(article); err != nil {
+func (r *CachedArticleRepository) Update(ctx context.Context, article *domain.Article) error {
+    if err := r.repo.Update(ctx, article); err != nil {
         return err
     }
-    r.cache.Delete(ctx, fmt.Sprintf("article:%d", article.ID))
+    // DB 已經更新成功，就算 client 這時斷線也要清掉舊快取，所以用 WithoutCancel 斷開取消訊號
+    r.cache.Delete(context.WithoutCancel(ctx), fmt.Sprintf("article:%d", article.ID))
     return nil
 }
 ```
@@ -963,7 +968,8 @@ func (h *ArticleHandler) Create(c *gin.Context) {
 		response.BadRequest(c, "請求參數驗證失敗："+err.Error())
 		return
 	}
-	article, err := h.articleUsecase.Create(c.GetUint("user_id"), req) // user_id 由 JWT middleware 塞進來
+	// ctx 取自 request，user_id 由 JWT middleware 塞進來
+	article, err := h.articleUsecase.Create(c.Request.Context(), c.GetUint("user_id"), req)
 	if err != nil {
 		handleError(c, err) // errors.Is 判斷種類 → 狀態碼
 		return
@@ -972,17 +978,17 @@ func (h *ArticleHandler) Create(c *gin.Context) {
 }
 
 // usecase/article_usecase.go
-func (u *articleUsecase) Create(userID uint, req domain.CreateArticleRequest) (*domain.Article, error) {
+func (u *articleUsecase) Create(ctx context.Context, userID uint, req domain.CreateArticleRequest) (*domain.Article, error) {
 	article := &domain.Article{Title: req.Title, Content: req.Content, UserID: userID}
-	if err := u.articleRepo.Create(article); err != nil {
+	if err := u.articleRepo.Create(ctx, article); err != nil {
 		return nil, apperror.Wrap(apperror.ErrInternal, "建立文章失敗")
 	}
-	return u.articleRepo.FindByID(article.ID)
+	return u.articleRepo.FindByID(ctx, article.ID)
 }
 
 // repository/article_repository.go
-func (r *articleRepository) Create(article *domain.Article) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
+func (r *articleRepository) Create(ctx context.Context, article *domain.Article) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { // tx 繼承 ctx
 		if err := tx.Create(article).Error; err != nil {
 			return err // 回傳 error → rollback
 		}
@@ -1002,6 +1008,7 @@ articleHandler := handler.NewArticleHandler(articleUsecase)
 - **沒有魔法容器**。NestJS 的 `@Injectable()` + Module 會在執行期幫你組裝；Go 在 `main.go` 手動 `New`，好處是依賴關係一眼看得到、編譯期就檢查，代價是要自己寫接線程式碼（等依賴多到很煩，才上 Wire，見搶票系統）。
 - **一個 struct 身兼三職**。TS 常見 Prisma model + zod schema + DTO 三份定義；Go 用同一個 struct 的 `json` / `gorm` / `binding` tag 同時描述序列化、資料表、驗證——但請求用的 `CreateArticleRequest` 還是和實體 `Article` 分開，避免使用者亂傳 `user_id`。
 - **同步寫法，並發交給 runtime**。Go 沒有 `async/await`，每個請求本來就跑在自己的 goroutine 裡，DB 呼叫直接「阻塞」等結果，不會卡住其他請求。
+- **取消訊號要明確往下傳**。每一層方法的第一個參數都是 `ctx context.Context`：handler 用 `c.Request.Context()` 起頭，usecase 原樣轉交，repository 用 `db.WithContext(ctx)` 交給 GORM。client 斷線時 ctx 被取消，接下來的資料庫呼叫會直接回傳 `context.Canceled`（driver 支援的話，正在執行的查詢也會被中斷），不必替已經離開的 client 白做工。TS 最接近的對應是 `AbortSignal`，但 Node 的 HTTP 框架通常不會自動幫你建立並傳到 ORM。
 
 ---
 

@@ -159,3 +159,27 @@ func TestSaga_CompensationFails_CollectsError(t *testing.T) {
 	require.Len(t, result.CompErrors, 1)
 	assert.Contains(t, result.CompErrors[0].Error(), "補償失敗：DB 斷線")
 }
+
+func TestSaga_CompensateRunsEvenIfCtxCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+
+	var compCtxErr error
+	s := New("canceled-saga")
+	s.AddStep("扣庫存",
+		func(ctx context.Context) error { return nil },
+		func(ctx context.Context) error { compCtxErr = ctx.Err(); return nil },
+	)
+	s.AddStep("建訂單",
+		func(ctx context.Context) error {
+			cancel() // 模擬使用者在途中斷線
+			return ctx.Err()
+		},
+		nil,
+	)
+
+	result, err := s.Run(ctx)
+	require.Error(t, err)
+	assert.False(t, result.Success)
+	assert.Empty(t, result.CompErrors)
+	assert.NoError(t, compCtxErr, "補償拿到的 ctx 不應該已被取消")
+}

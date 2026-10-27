@@ -3,18 +3,20 @@ package usecase
 // 教學對應：第 10 課（Clean Architecture Usecase 層）、第 16 課（Error Wrapping）
 
 import (
+	"context"
+
 	"blog-api/internal/domain"
 	"blog-api/pkg/apperror"
 )
 
 // ArticleUsecase 定義文章業務邏輯的介面
-// TS: interface ArticleService { create(userId: number, dto: CreateArticleDto): Promise<Article>; ... }。差別：方法是同步的（沒有 Promise），回傳 (值, error) 二元組。
+// TS: interface ArticleService { create(userId: number, dto: CreateArticleDto): Promise<Article>; ... }。差別：方法是同步的（沒有 Promise），回傳 (值, error) 二元組；第一個參數 ctx 在 TS 沒有直接對應，最接近的是另外傳一個 AbortSignal。
 type ArticleUsecase interface {
-	Create(userID uint, req domain.CreateArticleRequest) (*domain.Article, error)
-	GetByID(id uint) (*domain.Article, error)
-	GetAll(query domain.ArticleQuery) ([]domain.Article, int64, error)
-	Update(id, userID uint, req domain.UpdateArticleRequest) (*domain.Article, error)
-	Delete(id, userID uint) error
+	Create(ctx context.Context, userID uint, req domain.CreateArticleRequest) (*domain.Article, error)
+	GetByID(ctx context.Context, id uint) (*domain.Article, error)
+	GetAll(ctx context.Context, query domain.ArticleQuery) ([]domain.Article, int64, error)
+	Update(ctx context.Context, id, userID uint, req domain.UpdateArticleRequest) (*domain.Article, error)
+	Delete(ctx context.Context, id, userID uint) error
 }
 
 // articleUsecase 實作 ArticleUsecase 介面
@@ -29,7 +31,7 @@ func NewArticleUsecase(articleRepo domain.ArticleRepository) ArticleUsecase {
 }
 
 // Create 建立新文章
-func (u *articleUsecase) Create(userID uint, req domain.CreateArticleRequest) (*domain.Article, error) {
+func (u *articleUsecase) Create(ctx context.Context, userID uint, req domain.CreateArticleRequest) (*domain.Article, error) {
 	article := &domain.Article{
 		Title:   req.Title,
 		Content: req.Content,
@@ -37,16 +39,16 @@ func (u *articleUsecase) Create(userID uint, req domain.CreateArticleRequest) (*
 	}
 
 	// TS: try { await this.repo.create(a) } catch (e) { throw new InternalServerErrorException("建立文章失敗") }。差別：沒有例外，用 apperror.Wrap 把哨兵錯誤包起來往上回傳，handler 再用 errors.Is 判斷狀態碼。
-	if err := u.articleRepo.Create(article); err != nil {
+	if err := u.articleRepo.Create(ctx, article); err != nil {
 		return nil, apperror.Wrap(apperror.ErrInternal, "建立文章失敗")
 	}
 
-	return u.articleRepo.FindByID(article.ID)
+	return u.articleRepo.FindByID(ctx, article.ID)
 }
 
 // GetByID 根據 ID 取得文章詳情（含作者與留言）
-func (u *articleUsecase) GetByID(id uint) (*domain.Article, error) {
-	article, err := u.articleRepo.FindByID(id)
+func (u *articleUsecase) GetByID(ctx context.Context, id uint) (*domain.Article, error) {
+	article, err := u.articleRepo.FindByID(ctx, id)
 	if err != nil {
 		return nil, apperror.Wrap(apperror.ErrNotFound, "文章 ID=%d", id)
 	}
@@ -54,13 +56,13 @@ func (u *articleUsecase) GetByID(id uint) (*domain.Article, error) {
 }
 
 // GetAll 取得文章列表（支援分頁與搜尋）
-func (u *articleUsecase) GetAll(query domain.ArticleQuery) ([]domain.Article, int64, error) {
-	return u.articleRepo.FindAll(query)
+func (u *articleUsecase) GetAll(ctx context.Context, query domain.ArticleQuery) ([]domain.Article, int64, error) {
+	return u.articleRepo.FindAll(ctx, query)
 }
 
 // Update 更新文章（只有作者本人可以更新）
-func (u *articleUsecase) Update(id, userID uint, req domain.UpdateArticleRequest) (*domain.Article, error) {
-	article, err := u.articleRepo.FindByID(id)
+func (u *articleUsecase) Update(ctx context.Context, id, userID uint, req domain.UpdateArticleRequest) (*domain.Article, error) {
+	article, err := u.articleRepo.FindByID(ctx, id)
 	if err != nil {
 		return nil, apperror.Wrap(apperror.ErrNotFound, "文章 ID=%d", id)
 	}
@@ -78,7 +80,7 @@ func (u *articleUsecase) Update(id, userID uint, req domain.UpdateArticleRequest
 		article.Content = req.Content
 	}
 
-	if err := u.articleRepo.Update(article); err != nil {
+	if err := u.articleRepo.Update(ctx, article); err != nil {
 		return nil, apperror.Wrap(apperror.ErrInternal, "更新文章失敗")
 	}
 
@@ -86,8 +88,8 @@ func (u *articleUsecase) Update(id, userID uint, req domain.UpdateArticleRequest
 }
 
 // Delete 刪除文章（只有作者本人可以刪除）
-func (u *articleUsecase) Delete(id, userID uint) error {
-	article, err := u.articleRepo.FindByID(id)
+func (u *articleUsecase) Delete(ctx context.Context, id, userID uint) error {
+	article, err := u.articleRepo.FindByID(ctx, id)
 	if err != nil {
 		return apperror.Wrap(apperror.ErrNotFound, "文章 ID=%d", id)
 	}
@@ -96,5 +98,5 @@ func (u *articleUsecase) Delete(id, userID uint) error {
 		return apperror.Wrap(apperror.ErrForbidden, "無權限刪除文章 ID=%d", id)
 	}
 
-	return u.articleRepo.Delete(id)
+	return u.articleRepo.Delete(ctx, id)
 }

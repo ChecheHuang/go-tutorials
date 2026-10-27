@@ -196,6 +196,22 @@ func TestCompletePayment_Paid_KeepsTicketsAndBlocksRetry(t *testing.T) {
 	assert.ErrorIs(t, err, apperror.ErrConflict)
 }
 
+func TestCompletePayment_CanceledContext_StillFinishes(t *testing.T) {
+	env := newTestEnv(t, 10)
+
+	order, err := env.grab("ivy", 1)
+	require.NoError(t, err)
+
+	// 模擬關機：worker 的 ctx 已被取消，但付款結果已確定，收尾仍要寫進 DB
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.NoError(t, env.uc.CompletePayment(ctx, order, true))
+
+	var saved domain.Order
+	require.NoError(t, env.db.First(&saved, order.ID).Error)
+	assert.Equal(t, domain.OrderPaid, saved.Status)
+}
+
 func TestRecoverFromWAL_CancelsUnfinishedOrders(t *testing.T) {
 	env := newTestEnv(t, 10)
 	ctx := context.Background()
@@ -209,7 +225,7 @@ func TestRecoverFromWAL_CancelsUnfinishedOrders(t *testing.T) {
 
 	// 模擬重啟：重新開 WAL 檔、建新的 usecase（記憶體裡的佔位都消失了）
 	restarted := env.newUsecase(t)
-	require.NoError(t, restarted.RecoverFromWAL())
+	require.NoError(t, restarted.RecoverFromWAL(ctx))
 
 	var stuckAfter, paidAfter domain.Order
 	require.NoError(t, env.db.First(&stuckAfter, stuck.ID).Error)
@@ -218,7 +234,7 @@ func TestRecoverFromWAL_CancelsUnfinishedOrders(t *testing.T) {
 	assert.Equal(t, domain.OrderPaid, paidAfter.Status, "已完成的訂單不受影響")
 
 	// 再恢復一次不會重複處理
-	require.NoError(t, restarted.RecoverFromWAL())
+	require.NoError(t, restarted.RecoverFromWAL(ctx))
 
 	// 重啟後佔位雖然消失，但 DB 檢查仍擋住已付款的 erin
 	env.uc = restarted

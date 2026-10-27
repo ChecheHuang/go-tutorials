@@ -273,11 +273,15 @@ type RegisterRequest struct {
 ```go
 // UserRepository 定義使用者的資料存取介面
 type UserRepository interface {
-    Create(user *User) error
-    FindByID(id uint) (*User, error)
-    FindByEmail(email string) (*User, error)
+    Create(ctx context.Context, user *User) error
+    FindByID(ctx context.Context, id uint) (*User, error)
+    FindByEmail(ctx context.Context, email string) (*User, error)
 }
 ```
+
+**為什麼第一個參數是 `ctx context.Context`？**
+
+`ctx` 帶著這次 request 的取消訊號與截止時間。handler 把 `c.Request.Context()` 交給 usecase，usecase 再交給 repository；client 斷線時 ctx 會被取消，資料庫呼叫就能提早結束並回傳 `context.Canceled`。Go 的慣例是 ctx 永遠放第一個參數、命名為 `ctx`。
 
 **為什麼在 Domain 層定義介面？**
 
@@ -365,9 +369,10 @@ Go 語言使用**隱式介面實作**，不需要像 Java 那樣寫 `implements`
 
 ```go
 // FindByEmail 根據 Email 查詢使用者
-func (r *userRepository) FindByEmail(email string) (*domain.User, error) {
+func (r *userRepository) FindByEmail(ctx context.Context, email string) (*domain.User, error) {
     var user domain.User
-    if err := r.db.Where("email = ?", email).First(&user).Error; err != nil {
+    // WithContext(ctx) 讓這次查詢受 ctx 控制：ctx 被取消，查詢就中止
+    if err := r.db.WithContext(ctx).Where("email = ?", email).First(&user).Error; err != nil {
         return nil, err
     }
     return &user, nil
@@ -392,7 +397,7 @@ func (r *userRepository) FindByEmail(email string) (*domain.User, error) {
 文章的 Repository 比較複雜，因為需要處理**分頁**、**搜尋**和**關聯載入**。
 
 ```go
-func (r *articleRepository) FindAll(query domain.ArticleQuery) ([]domain.Article, int64, error) {
+func (r *articleRepository) FindAll(ctx context.Context, query domain.ArticleQuery) ([]domain.Article, int64, error) {
     var articles []domain.Article
     var total int64
 
@@ -404,8 +409,8 @@ func (r *articleRepository) FindAll(query domain.ArticleQuery) ([]domain.Article
         query.PageSize = 10
     }
 
-    // 建立查詢 builder
-    db := r.db.Model(&domain.Article{})
+    // 建立查詢 builder（WithContext 之後的 Count、Find 都會帶著 ctx）
+    db := r.db.WithContext(ctx).Model(&domain.Article{})
 
     // 關鍵字搜尋：搜尋標題與內容
     if query.Search != "" {
@@ -465,16 +470,16 @@ Usecase 層包含所有的業務規則，是整個應用程式最重要的一層
 
 ```go
 type UserUsecase interface {
-    Register(req domain.RegisterRequest) (*domain.User, error)
-    Login(req domain.LoginRequest) (*domain.LoginResponse, error)
-    GetByID(id uint) (*domain.User, error)
+    Register(ctx context.Context, req domain.RegisterRequest) (*domain.User, error)
+    Login(ctx context.Context, req domain.LoginRequest) (*domain.LoginResponse, error)
+    GetByID(ctx context.Context, id uint) (*domain.User, error)
 }
 ```
 
 **註冊流程：**
 
 ```go
-func (u *userUsecase) Register(req domain.RegisterRequest) (*domain.User, error) {
+func (u *userUsecase) Register(ctx context.Context, req domain.RegisterRequest) (*domain.User, error) {
     // 1. 使用 bcrypt 雜湊密碼
     hashedPassword, err := bcrypt.GenerateFromPassword(
         []byte(req.Password),
@@ -492,7 +497,7 @@ func (u *userUsecase) Register(req domain.RegisterRequest) (*domain.User, error)
     }
 
     // 3. 存入資料庫
-    if err := u.userRepo.Create(user); err != nil {
+    if err := u.userRepo.Create(ctx, user); err != nil {
         return nil, errors.New("使用者名稱或信箱已被使用")
     }
 
@@ -505,9 +510,9 @@ func (u *userUsecase) Register(req domain.RegisterRequest) (*domain.User, error)
 **登入流程：**
 
 ```go
-func (u *userUsecase) Login(req domain.LoginRequest) (*domain.LoginResponse, error) {
+func (u *userUsecase) Login(ctx context.Context, req domain.LoginRequest) (*domain.LoginResponse, error) {
     // 1. 根據 Email 查找使用者
-    user, err := u.userRepo.FindByEmail(req.Email)
+    user, err := u.userRepo.FindByEmail(ctx, req.Email)
     if err != nil {
         return nil, errors.New("信箱或密碼錯誤")  // 刻意使用模糊的錯誤訊息
     }
@@ -564,9 +569,9 @@ Signature: HMAC-SHA256 簽名          — 確保 Token 未被竄改
 
 ```go
 // 只有文章作者本人可以更新
-func (u *articleUsecase) Update(id, userID uint, req domain.UpdateArticleRequest) (*domain.Article, error) {
+func (u *articleUsecase) Update(ctx context.Context, id, userID uint, req domain.UpdateArticleRequest) (*domain.Article, error) {
     // 1. 先查詢文章是否存在
-    article, err := u.articleRepo.FindByID(id)
+    article, err := u.articleRepo.FindByID(ctx, id)
     if err != nil {
         return nil, errors.New("文章不存在")
     }
@@ -585,7 +590,7 @@ func (u *articleUsecase) Update(id, userID uint, req domain.UpdateArticleRequest
     }
 
     // 4. 儲存更新
-    if err := u.articleRepo.Update(article); err != nil {
+    if err := u.articleRepo.Update(ctx, article); err != nil {
         return nil, errors.New("更新文章失敗")
     }
 
@@ -608,9 +613,9 @@ func NewCommentUsecase(
     }
 }
 
-func (u *commentUsecase) Create(articleID, userID uint, req domain.CreateCommentRequest) (*domain.Comment, error) {
+func (u *commentUsecase) Create(ctx context.Context, articleID, userID uint, req domain.CreateCommentRequest) (*domain.Comment, error) {
     // 先確認文章存在，才允許建立留言
-    if _, err := u.articleRepo.FindByID(articleID); err != nil {
+    if _, err := u.articleRepo.FindByID(ctx, articleID); err != nil {
         return nil, errors.New("文章不存在")
     }
     // ...建立留言
@@ -638,7 +643,8 @@ func (h *UserHandler) Register(c *gin.Context) {
         return
     }
 
-    user, err := h.userUsecase.Register(req)
+    // c.Request.Context() 是這次 request 的 ctx，一路傳到 repository
+    user, err := h.userUsecase.Register(c.Request.Context(), req)
     if err != nil {
         response.BadRequest(c, err.Error())
         return
@@ -651,7 +657,7 @@ func (h *UserHandler) Register(c *gin.Context) {
 **Handler 的三個步驟（幾乎所有 Handler 都遵循）：**
 
 1. **綁定與驗證**：從請求中提取資料並驗證
-2. **呼叫 Usecase**：執行業務邏輯
+2. **呼叫 Usecase**：執行業務邏輯（第一個參數傳 `c.Request.Context()`）
 3. **回傳回應**：使用統一的回應格式
 
 #### Article Handler 的分頁查詢（`internal/handler/article_handler.go`）
@@ -675,7 +681,7 @@ func (h *ArticleHandler) GetAll(c *gin.Context) {
         query.PageSize = 10
     }
 
-    articles, total, err := h.articleUsecase.GetAll(query)
+    articles, total, err := h.articleUsecase.GetAll(c.Request.Context(), query)
     if err != nil {
         response.InternalServerError(c, "取得文章列表失敗")
         return
@@ -1166,7 +1172,7 @@ type mockUserRepository struct {
     nextID uint
 }
 
-func (m *mockUserRepository) Create(user *domain.User) error {
+func (m *mockUserRepository) Create(_ context.Context, user *domain.User) error {
     if _, exists := m.users[user.Email]; exists {
         return errors.New("duplicate email")
     }

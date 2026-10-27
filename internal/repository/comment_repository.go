@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"context"
+
 	"blog-api/internal/domain"
 
 	"gorm.io/gorm"
@@ -17,14 +19,14 @@ func NewCommentRepository(db *gorm.DB) domain.CommentRepository {
 }
 
 // Create 建立新留言
-func (r *commentRepository) Create(comment *domain.Comment) error {
-	return r.db.Create(comment).Error
+func (r *commentRepository) Create(ctx context.Context, comment *domain.Comment) error {
+	return r.db.WithContext(ctx).Create(comment).Error
 }
 
 // FindByID 根據 ID 查詢留言，同時預載入留言者資料
-func (r *commentRepository) FindByID(id uint) (*domain.Comment, error) {
+func (r *commentRepository) FindByID(ctx context.Context, id uint) (*domain.Comment, error) {
 	var comment domain.Comment
-	if err := r.db.Preload("User").First(&comment, id).Error; err != nil {
+	if err := r.db.WithContext(ctx).Preload("User").First(&comment, id).Error; err != nil {
 		return nil, err
 	}
 	return &comment, nil
@@ -32,9 +34,9 @@ func (r *commentRepository) FindByID(id uint) (*domain.Comment, error) {
 
 // FindByArticleID 取得某篇文章的所有留言
 // 依建立時間升序排列，同時載入留言者資訊
-func (r *commentRepository) FindByArticleID(articleID uint) ([]domain.Comment, error) {
+func (r *commentRepository) FindByArticleID(ctx context.Context, articleID uint) ([]domain.Comment, error) {
 	var comments []domain.Comment
-	err := r.db.Preload("User").
+	err := r.db.WithContext(ctx).Preload("User").
 		Where("article_id = ?", articleID).
 		Order("created_at ASC").
 		Find(&comments).Error
@@ -42,11 +44,11 @@ func (r *commentRepository) FindByArticleID(articleID uint) ([]domain.Comment, e
 }
 
 // Update 更新留言
-func (r *commentRepository) Update(comment *domain.Comment) error {
-	return r.db.Save(comment).Error
+func (r *commentRepository) Update(ctx context.Context, comment *domain.Comment) error {
+	return r.db.WithContext(ctx).Save(comment).Error
 }
 
 // Delete 刪除留言（硬刪除）
-func (r *commentRepository) Delete(id uint) error {
-	return r.db.Delete(&domain.Comment{}, id).Error
+func (r *commentRepository) Delete(ctx context.Context, id uint) error {
+	return r.db.WithContext(ctx).Delete(&domain.Comment{}, id).Error
 }

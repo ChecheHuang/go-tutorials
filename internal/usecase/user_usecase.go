@@ -4,6 +4,7 @@
 package usecase
 
 import (
+	"context"
 	"time"
 
 	"blog-api/internal/domain"
@@ -16,9 +17,9 @@ import (
 
 // UserUsecase 定義使用者業務邏輯的介面
 type UserUsecase interface {
-	Register(req domain.RegisterRequest) (*domain.User, error)
-	Login(req domain.LoginRequest) (*domain.LoginResponse, error)
-	GetByID(id uint) (*domain.User, error)
+	Register(ctx context.Context, req domain.RegisterRequest) (*domain.User, error)
+	Login(ctx context.Context, req domain.LoginRequest) (*domain.LoginResponse, error)
+	GetByID(ctx context.Context, id uint) (*domain.User, error)
 }
 
 // userUsecase 實作 UserUsecase 介面
@@ -36,7 +37,7 @@ func NewUserUsecase(userRepo domain.UserRepository, cfg *config.Config) UserUsec
 }
 
 // Register 處理使用者註冊邏輯
-func (u *userUsecase) Register(req domain.RegisterRequest) (*domain.User, error) {
+func (u *userUsecase) Register(ctx context.Context, req domain.RegisterRequest) (*domain.User, error) {
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
 		return nil, apperror.Wrap(apperror.ErrInternal, "密碼加密失敗")
@@ -48,7 +49,7 @@ func (u *userUsecase) Register(req domain.RegisterRequest) (*domain.User, error)
 		Password: string(hashedPassword),
 	}
 
-	if err := u.userRepo.Create(user); err != nil {
+	if err := u.userRepo.Create(ctx, user); err != nil {
 		return nil, apperror.Wrap(apperror.ErrConflict, "使用者名稱或信箱已被使用")
 	}
 
@@ -56,8 +57,8 @@ func (u *userUsecase) Register(req domain.RegisterRequest) (*domain.User, error)
 }
 
 // Login 處理使用者登入邏輯
-func (u *userUsecase) Login(req domain.LoginRequest) (*domain.LoginResponse, error) {
-	user, err := u.userRepo.FindByEmail(req.Email)
+func (u *userUsecase) Login(ctx context.Context, req domain.LoginRequest) (*domain.LoginResponse, error) {
+	user, err := u.userRepo.FindByEmail(ctx, req.Email)
 	if err != nil {
 		return nil, apperror.Wrap(apperror.ErrUnauthorized, "信箱或密碼錯誤")
 	}
@@ -78,8 +79,8 @@ func (u *userUsecase) Login(req domain.LoginRequest) (*domain.LoginResponse, err
 }
 
 // GetByID 根據 ID 取得使用者資料
-func (u *userUsecase) GetByID(id uint) (*domain.User, error) {
-	user, err := u.userRepo.FindByID(id)
+func (u *userUsecase) GetByID(ctx context.Context, id uint) (*domain.User, error) {
+	user, err := u.userRepo.FindByID(ctx, id)
 	if err != nil {
 		return nil, apperror.Wrap(apperror.ErrNotFound, "使用者 ID=%d", id)
 	}

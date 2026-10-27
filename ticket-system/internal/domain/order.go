@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // OrderStatus 訂單狀態
 type OrderStatus string
@@ -50,17 +53,17 @@ type OrderCommand struct {
 
 // OrderWriteRepository 寫入用 Repository（CQRS Write）
 type OrderWriteRepository interface {
-	Create(order *Order) error
-	UpdateStatus(id uint, status OrderStatus) error
+	Create(ctx context.Context, order *Order) error
+	UpdateStatus(ctx context.Context, id uint, status OrderStatus) error
 	// HasActiveOrder 使用者在該活動是否已有進行中（pending）或已付款（paid）的訂單
-	HasActiveOrder(eventID uint, userID string) (bool, error)
+	HasActiveOrder(ctx context.Context, eventID uint, userID string) (bool, error)
 	// CancelPending 把使用者在該活動卡在 pending 的訂單改成 cancelled（崩潰恢復用），回傳影響筆數
-	CancelPending(eventID uint, userID string) (int64, error)
+	CancelPending(ctx context.Context, eventID uint, userID string) (int64, error)
 }
 
 // OrderReadRepository 查詢用 Repository（CQRS Read）
 type OrderReadRepository interface {
-	FindByID(id uint) (*OrderView, error)
-	FindByUserID(userID string) ([]OrderView, error)
-	FindByEventID(eventID uint) ([]OrderView, error)
+	FindByID(ctx context.Context, id uint) (*OrderView, error)
+	FindByUserID(ctx context.Context, userID string) ([]OrderView, error)
+	FindByEventID(ctx context.Context, eventID uint) ([]OrderView, error)
 }

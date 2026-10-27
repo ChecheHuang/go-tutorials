@@ -1,7 +1,10 @@
 // Package domain 定義搶票系統的核心實體
 package domain
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // Event 定義活動（演唱會、球賽等）
 type Event struct {
@@ -17,7 +20,7 @@ type Event struct {
 
 // EventRepository 定義活動的資料存取介面
 type EventRepository interface {
-	Create(event *Event) error
-	FindByID(id uint) (*Event, error)
-	FindAll() ([]Event, error)
+	Create(ctx context.Context, event *Event) error
+	FindByID(ctx context.Context, id uint) (*Event, error)
+	FindAll(ctx context.Context) ([]Event, error)
 }

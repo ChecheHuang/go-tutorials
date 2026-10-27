@@ -48,7 +48,8 @@ func (h *ArticleHandler) Create(c *gin.Context) {
 	userID := c.GetUint("user_id")
 
 	// TS: const article = await this.svc.create(userId, dto)（失敗會 throw）。差別：Go 沒有 await 也沒有 throw，錯誤是第二個回傳值，要立刻 if err != nil。
-	article, err := h.articleUsecase.Create(userID, req)
+	// c.Request.Context() 會在 client 斷線（或這個 request 處理結束）時被取消，往下傳到 usecase → repository → GORM，查詢就能跟著中止。TS（Express）沒有內建這個機制，要自己監聽 req 的 "close" 事件再觸發 AbortController。
+	article, err := h.articleUsecase.Create(c.Request.Context(), userID, req)
 	if err != nil {
 		handleError(c, err)
 		return
@@ -74,7 +75,7 @@ func (h *ArticleHandler) GetByID(c *gin.Context) {
 		return
 	}
 
-	article, err := h.articleUsecase.GetByID(uint(id))
+	article, err := h.articleUsecase.GetByID(c.Request.Context(), uint(id))
 	if err != nil {
 		handleError(c, err)
 		return
@@ -110,7 +111,7 @@ func (h *ArticleHandler) GetAll(c *gin.Context) {
 		query.PageSize = 10
 	}
 
-	articles, total, err := h.articleUsecase.GetAll(query)
+	articles, total, err := h.articleUsecase.GetAll(c.Request.Context(), query)
 	if err != nil {
 		handleError(c, err)
 		return
@@ -148,7 +149,7 @@ func (h *ArticleHandler) Update(c *gin.Context) {
 
 	userID := c.GetUint("user_id")
 
-	article, err := h.articleUsecase.Update(uint(id), userID, req)
+	article, err := h.articleUsecase.Update(c.Request.Context(), uint(id), userID, req)
 	if err != nil {
 		handleError(c, err)
 		return
@@ -178,7 +179,7 @@ func (h *ArticleHandler) Delete(c *gin.Context) {
 
 	userID := c.GetUint("user_id")
 
-	if err := h.articleUsecase.Delete(uint(id), userID); err != nil {
+	if err := h.articleUsecase.Delete(c.Request.Context(), uint(id), userID); err != nil {
 		handleError(c, err)
 		return
 	}

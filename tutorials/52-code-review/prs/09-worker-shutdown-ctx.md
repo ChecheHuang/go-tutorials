@@ -56,7 +56,7 @@ app.Broker.Close()        // 4. 關閉 broker
 1. 付款呼叫因為 `ctx` 被取消而回 error 時，**付款閘道那一端**可能發生了什麼事？
 2. 「我們不等了」和「付款失敗」是同一件事嗎？把它當成付款失敗，會觸發哪些動作？
 3. 這個 error 也會經過 `breaker.Execute`——熔斷器會怎麼記這一筆？
-4. `CompletePayment(ctx, ...)` 用的是同一個已經被取消的 `ctx`，收尾本身會不會也失敗？
+4. `CompletePayment(ctx, ...)` 拿到的是同一個已經被取消的 `ctx`。去讀 `CompletePayment` 的開頭：收尾本身會不會因此失敗？這讓問題 2 的後果變輕還是變重？
 5. 這個 repo 已經有什麼機制可以處理「關機時做到一半的訂單」？（提示：第 40 課、`RecoverFromWAL`）
 6. 你會留什麼 comment？嚴重程度？
 
@@ -68,7 +68,7 @@ app.Broker.Close()        // 4. 關閉 broker
 
 1. 訂單被標成 `failed`、**票加回庫存、使用者可以重搶**——票可能再賣給別人，而原本的客人已經被扣款（重複售出 + 需要人工退款）。
 2. 熔斷器把「我們自己關機」記成「付款服務失敗」：關機時 3 個 worker 同時中斷，加上其他錯誤，很容易湊到 `ConsecutiveFailures >= 5`。（下次啟動是新的熔斷器所以影響有限，但滾動更新時新舊 Pod 並存，觀察指標會被誤導。）
-3. `CompletePayment(ctx, ...)` 用的是已取消的 `ctx`——收尾裡任何會檢查 ctx 的操作（例如 Redis 的 `IncrBy`）也可能失敗，留下「訂單 failed 但庫存沒歸還」的半套狀態。
+3. `CompletePayment(ctx, ...)` 拿到的是已取消的 `ctx`，但收尾不會因此做一半：`CompletePayment` 一開頭就用 `context.WithTimeout(context.WithoutCancel(ctx), completeTimeout)` 切斷取消訊號，改訂單狀態、Redis `IncrBy` 都會照常完成。這是對的設計（結果已確定的收尾不該被關機打斷），但也代表第 1 點的「訂單 failed、票歸還、可以重搶」**一定會完整執行**——錯誤的判斷被可靠地寫進了 DB。
 
 ### 重現方式
 
@@ -113,7 +113,7 @@ if ctx.Err() != nil {
 >
 > 重現：假付款服務延遲 50ms，第 10ms `cancel()`，訂單會變成 `failed` 且庫存 +N（我附了一個測試在下面）。
 >
-> 建議在判斷結果前加 `if ctx.Err() != nil { return }`，讓訂單保持 `pending`，交給下次啟動的 `RecoverFromWAL()` 處理（它本來就是為「做到一半的訂單」設計的）。另外 `CompletePayment(ctx, ...)` 用的是已取消的 ctx，失敗路徑的收尾也可能做一半。
+> 建議在判斷結果前加 `if ctx.Err() != nil { return }`，讓訂單保持 `pending`，交給下次啟動的 `RecoverFromWAL()` 處理（它本來就是為「做到一半的訂單」設計的）。
 >
 > **[non-blocking]** 熔斷器會把關機的取消記成失敗，可以用 `Settings.IsExcluded` 排除 `context.Canceled`，可以另開 issue。
 

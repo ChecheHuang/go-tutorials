@@ -25,7 +25,7 @@
 +
 +	// 模擬重啟：重新開 WAL 檔、建新的 usecase
 +	restarted := env.newUsecase(t)
-+	require.NoError(t, restarted.RecoverFromWAL())
++	require.NoError(t, restarted.RecoverFromWAL(ctx))
 +
 +	var o domain.Order
 +	require.NoError(t, env.db.First(&o, stuck.ID).Error)

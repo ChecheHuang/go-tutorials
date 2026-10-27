@@ -24,7 +24,7 @@
 | WebSocket | **ws**（`wss.clients` 迴圈 `send`）/ **socket.io**（`io.emit`、rooms） | gorilla/websocket + 自寫 `Hub`（`internal/ws/hub.go`），只有全體廣播、沒有 room |
 | 冪等性 | `Idempotency-Key` header middleware + Redis `SET key NX PX ttl` | `sync.Map` 記憶體版 `Store`，`TryMark` 用 `LoadOrStore` 原子佔位：付款 Worker 擋 MQ 重複投遞、`GrabTicket` 做「每人每場限一筆」 |
 | Saga | 自己寫 orchestrator，或 **Temporal** TS SDK workflow（持久化、可重試） | `internal/saga/saga.go`：同步、單 process 的編排器；`GrabTicket` 的「扣庫存 → 建訂單 → 送付款佇列」失敗時反向 `Compensate` |
-| WAL | 少有現成套件；常見是 `fs.appendFile` + `fsync` 寫日誌，或 DB Outbox 表 | `internal/wal/wal.go`：JSON Lines 檔案，每次寫入 `fsync`；啟動時 `RecoverFromWAL()` 取消崩潰前的 pending 訂單 |
+| WAL | 少有現成套件；常見是 `fs.appendFile` + `fsync` 寫日誌，或 DB Outbox 表 | `internal/wal/wal.go`：JSON Lines 檔案，每次寫入 `fsync`；啟動時 `RecoverFromWAL(ctx)` 取消崩潰前的 pending 訂單 |
 | CQRS | 兩個 service / 兩組 Prisma 查詢 | `OrderWriteRepository` 與 `OrderReadRepository` 兩個介面（`internal/domain/order.go`） |
 | 取消 / 逾時 | `AbortController` / `AbortSignal` | `context.Context`（慣例是第一個參數），`cancel()` 通知所有 goroutine |
 | 等背景工作結束 | `await worker.close()`、`await Promise.all(tasks)` | `sync.WaitGroup`：`Add` / `Done` / `Wait` |

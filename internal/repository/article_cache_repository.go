@@ -25,12 +25,12 @@ func NewCachedArticleRepository(repo domain.ArticleRepository, c cache.Cache) do
 	return &CachedArticleRepository{repo: repo, cache: c}
 }
 
-func (r *CachedArticleRepository) Create(article *domain.Article) error {
-	return r.repo.Create(article)
+func (r *CachedArticleRepository) Create(ctx context.Context, article *domain.Article) error {
+	return r.repo.Create(ctx, article)
 }
 
-func (r *CachedArticleRepository) FindByID(id uint) (*domain.Article, error) {
-	ctx := context.Background()
+// FindByID 先查快取再查資料庫；Redis 與 DB 都用同一個 request ctx，client 斷線時兩邊都會停
+func (r *CachedArticleRepository) FindByID(ctx context.Context, id uint) (*domain.Article, error) {
 	key := fmt.Sprintf("article:%d", id)
 
 	// 嘗試從快取讀取
@@ -43,7 +43,7 @@ func (r *CachedArticleRepository) FindByID(id uint) (*domain.Article, error) {
 	}
 
 	// 快取未命中，從資料庫查詢
-	article, err := r.repo.FindByID(id)
+	article, err := r.repo.FindByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -56,29 +56,29 @@ func (r *CachedArticleRepository) FindByID(id uint) (*domain.Article, error) {
 	return article, nil
 }
 
-func (r *CachedArticleRepository) FindAll(query domain.ArticleQuery) ([]domain.Article, int64, error) {
+func (r *CachedArticleRepository) FindAll(ctx context.Context, query domain.ArticleQuery) ([]domain.Article, int64, error) {
 	// 列表查詢不做快取（條件太多，快取效益低）
-	return r.repo.FindAll(query)
+	return r.repo.FindAll(ctx, query)
 }
 
-func (r *CachedArticleRepository) Update(article *domain.Article) error {
-	if err := r.repo.Update(article); err != nil {
+func (r *CachedArticleRepository) Update(ctx context.Context, article *domain.Article) error {
+	if err := r.repo.Update(ctx, article); err != nil {
 		return err
 	}
 	// 更新後清除快取
-	ctx := context.Background()
+	// DB 已經寫入成功，這時就算 client 斷線也要把舊快取清掉，否則會讀到過期資料，
+	// 所以用 WithoutCancel：保留 ctx 裡的值，但不跟著 request 一起被取消
 	key := fmt.Sprintf("article:%d", article.ID)
-	r.cache.Delete(ctx, key)
+	r.cache.Delete(context.WithoutCancel(ctx), key)
 	return nil
 }
 
-func (r *CachedArticleRepository) Delete(id uint) error {
-	if err := r.repo.Delete(id); err != nil {
+func (r *CachedArticleRepository) Delete(ctx context.Context, id uint) error {
+	if err := r.repo.Delete(ctx, id); err != nil {
 		return err
 	}
-	// 刪除後清除快取
-	ctx := context.Background()
+	// 刪除後清除快取（理由同 Update：DB 已變更，清快取不該因 request 取消而跳過）
 	key := fmt.Sprintf("article:%d", id)
-	r.cache.Delete(ctx, key)
+	r.cache.Delete(context.WithoutCancel(ctx), key)
 	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"ticket-system/internal/domain"
 	"ticket-system/internal/idempotency"
@@ -21,6 +22,9 @@ import (
 
 // walOpGrabTicket WAL 中「一筆搶票」的操作名稱
 const walOpGrabTicket = "grab_ticket"
+
+// completeTimeout 付款收尾（改訂單狀態、歸還庫存）的逾時，見 CompletePayment
+const completeTimeout = 5 * time.Second
 
 // grabPayload 寫進 WAL 的搶票資料，崩潰恢復時靠它找到對應的訂單
 // （每人每場只能有一筆進行中的訂單，所以 event_id + user_id 就能唯一找到它）
@@ -91,7 +95,7 @@ func (u *TicketUsecase) GrabTicket(ctx context.Context, cmd domain.OrderCommand)
 	defer span.End()
 
 	// 1. 檢查活動存在
-	event, err := u.eventRepo.FindByID(cmd.EventID)
+	event, err := u.eventRepo.FindByID(ctx, cmd.EventID)
 	if err != nil {
 		return nil, apperror.Wrap(apperror.ErrNotFound, "活動 ID=%d", cmd.EventID)
 	}
@@ -109,7 +113,7 @@ func (u *TicketUsecase) GrabTicket(ctx context.Context, cmd domain.OrderCommand)
 		return nil, apperror.Wrap(apperror.ErrConflict, "每人每場限搶一筆，你已經有一筆訂單了")
 	}
 	// 佔位只存在記憶體，重啟後會消失，所以再查一次 DB
-	active, err := u.orderWrite.HasActiveOrder(cmd.EventID, cmd.UserID)
+	active, err := u.orderWrite.HasActiveOrder(ctx, cmd.EventID, cmd.UserID)
 	if err != nil {
 		u.idem.Unmark(userKey)
 		return nil, apperror.Wrap(apperror.ErrInternal, "查詢訂單失敗")
@@ -156,9 +160,9 @@ func (u *TicketUsecase) GrabTicket(ctx context.Context, cmd domain.OrderCommand)
 		},
 	)
 	tx.AddStep("建立訂單",
-		func(ctx context.Context) error { return u.orderWrite.Create(order) },
+		func(ctx context.Context) error { return u.orderWrite.Create(ctx, order) },
 		func(ctx context.Context) error {
-			return u.orderWrite.UpdateStatus(order.ID, domain.OrderCancelled)
+			return u.orderWrite.UpdateStatus(ctx, order.ID, domain.OrderCancelled)
 		},
 	)
 	tx.AddStep("送進付款佇列",
@@ -211,8 +215,16 @@ func (u *TicketUsecase) GrabTicket(ctx context.Context, cmd domain.OrderCommand)
 //   - 付款成功：訂單改 paid，釋放記憶體中的佔位（之後靠 DB 的 HasActiveOrder 擋重搶），WAL Commit
 //   - 付款失敗：訂單改 failed，票加回庫存、釋放「每人每場限一筆」的佔位讓使用者可以重搶，WAL Fail
 func (u *TicketUsecase) CompletePayment(ctx context.Context, order *domain.Order, paid bool) error {
+	// 付款結果已經確定，收尾（改訂單狀態、歸還庫存）必須做完：
+	// worker 的 ctx 在關機時會被取消，若直接沿用，DB 更新可能做到一半就回傳 context.Canceled，
+	// 訂單留在 pending、WAL 也沒 Commit / Fail。所以用 WithoutCancel 切斷「取消訊號」
+	// （保留 ctx 裡的值，例如 trace span），再加一個短逾時，避免 DB 卡住時收尾永遠不結束。
+	// TS: 等同於收尾時不再傳原本的 AbortSignal，改用 AbortSignal.timeout(completeTimeout)。
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), completeTimeout)
+	defer cancel()
+
 	if paid {
-		if err := u.orderWrite.UpdateStatus(order.ID, domain.OrderPaid); err != nil {
+		if err := u.orderWrite.UpdateStatus(ctx, order.ID, domain.OrderPaid); err != nil {
 			return err
 		}
 		// 佔位只需要擋住「付款還沒結束」這段時間；付完款後 DB 裡已有 paid 訂單，
@@ -221,7 +233,7 @@ func (u *TicketUsecase) CompletePayment(ctx context.Context, order *domain.Order
 		return u.wal.Commit(order.WALID)
 	}
 
-	if err := u.orderWrite.UpdateStatus(order.ID, domain.OrderFailed); err != nil {
+	if err := u.orderWrite.UpdateStatus(ctx, order.ID, domain.OrderFailed); err != nil {
 		return err
 	}
 
@@ -231,7 +243,7 @@ func (u *TicketUsecase) CompletePayment(ctx context.Context, order *domain.Order
 	}
 	u.idem.Unmark(userGrabKey(order.EventID, order.UserID))
 
-	if event, err := u.eventRepo.FindByID(order.EventID); err == nil {
+	if event, err := u.eventRepo.FindByID(ctx, order.EventID); err == nil {
 		u.broker.Publish("stock.updated", domain.TicketStock{
 			EventID:   order.EventID,
 			Total:     event.TotalTickets,
@@ -248,7 +260,7 @@ func (u *TicketUsecase) CompletePayment(ctx context.Context, order *domain.Order
 // 必須在 InitStock（seedEvents）之前呼叫：
 // 這裡只把卡在 pending 的訂單改成 cancelled，接著 seedEvents 會依 DB 重新計算剩餘票數，
 // 被取消的票自然就回到庫存裡
-func (u *TicketUsecase) RecoverFromWAL() error {
+func (u *TicketUsecase) RecoverFromWAL(ctx context.Context) error {
 	for _, entry := range u.wal.Recover() {
 		if entry.Operation != walOpGrabTicket {
 			continue
@@ -258,7 +270,7 @@ func (u *TicketUsecase) RecoverFromWAL() error {
 			slog.Error("WAL 記錄無法解析，略過", "id", entry.ID, "error", err)
 			continue
 		}
-		cancelled, err := u.orderWrite.CancelPending(p.EventID, p.UserID)
+		cancelled, err := u.orderWrite.CancelPending(ctx, p.EventID, p.UserID)
 		if err != nil {
 			return fmt.Errorf("恢復 WAL id=%d 失敗: %w", entry.ID, err)
 		}
@@ -277,7 +289,7 @@ func (u *TicketUsecase) RecoverFromWAL() error {
 
 // GetStock 取得即時庫存
 func (u *TicketUsecase) GetStock(ctx context.Context, eventID uint) (*domain.TicketStock, error) {
-	event, err := u.eventRepo.FindByID(eventID)
+	event, err := u.eventRepo.FindByID(ctx, eventID)
 	if err != nil {
 		return nil, apperror.Wrap(apperror.ErrNotFound, "活動 ID=%d", eventID)
 	}
@@ -301,7 +313,7 @@ func (u *TicketUsecase) InitStock(ctx context.Context, eventID uint, total int) 
 
 // GetOrder 查詢訂單（CQRS Read）
 func (u *TicketUsecase) GetOrder(ctx context.Context, orderID uint) (*domain.OrderView, error) {
-	view, err := u.orderRead.FindByID(orderID)
+	view, err := u.orderRead.FindByID(ctx, orderID)
 	if err != nil {
 		return nil, apperror.Wrap(apperror.ErrNotFound, "訂單 ID=%d", orderID)
 	}
@@ -310,10 +322,10 @@ func (u *TicketUsecase) GetOrder(ctx context.Context, orderID uint) (*domain.Ord
 
 // GetUserOrders 查詢使用者的所有訂單（CQRS Read）
 func (u *TicketUsecase) GetUserOrders(ctx context.Context, userID string) ([]domain.OrderView, error) {
-	return u.orderRead.FindByUserID(userID)
+	return u.orderRead.FindByUserID(ctx, userID)
 }
 
 // GetAllEvents 取得所有活動
 func (u *TicketUsecase) GetAllEvents(ctx context.Context) ([]domain.Event, error) {
-	return u.eventRepo.FindAll()
+	return u.eventRepo.FindAll(ctx)
 }

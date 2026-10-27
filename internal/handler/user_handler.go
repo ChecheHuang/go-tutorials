@@ -39,7 +39,7 @@ func (h *UserHandler) Register(c *gin.Context) {
 		return
 	}
 
-	user, err := h.userUsecase.Register(req)
+	user, err := h.userUsecase.Register(c.Request.Context(), req)
 	if err != nil {
 		handleError(c, err)
 		return
@@ -66,7 +66,7 @@ func (h *UserHandler) Login(c *gin.Context) {
 		return
 	}
 
-	loginResp, err := h.userUsecase.Login(req)
+	loginResp, err := h.userUsecase.Login(c.Request.Context(), req)
 	if err != nil {
 		handleError(c, err)
 		return
@@ -87,7 +87,7 @@ func (h *UserHandler) Login(c *gin.Context) {
 func (h *UserHandler) GetProfile(c *gin.Context) {
 	userID := c.GetUint("user_id")
 
-	user, err := h.userUsecase.GetByID(userID)
+	user, err := h.userUsecase.GetByID(c.Request.Context(), userID)
 	if err != nil {
 		handleError(c, err)
 		return

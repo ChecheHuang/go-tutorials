@@ -3,6 +3,7 @@ package domain
 // 教學對應：第 4 課（結構體）、第 13 課（Struct Tags）、第 14 課（GORM Model）
 
 import (
+	"context"
 	"time"
 
 	"gorm.io/gorm"
@@ -49,10 +50,12 @@ type ArticleQuery struct {
 
 // ArticleRepository 定義文章的資料存取介面
 // TS: interface ArticleRepository { create(a: Article): Promise<void>; findById(id: number): Promise<Article | null>; ... }。差別：「找不到」不是回傳 null，而是回傳 error；介面放在 domain 層（使用方），由 repository 層實作。
+// 每個方法第一個參數都是 ctx：request 被取消或逾時時，資料層可以跟著中止查詢。
+// TS: 對應的是把 AbortSignal 一路傳下去（create(a, { signal })）。差別：Go 慣例是 ctx 放第一個參數、每層都要明確傳遞，而且它同時攜帶取消訊號、截止時間與 request-scoped 值。
 type ArticleRepository interface {
-	Create(article *Article) error
-	FindByID(id uint) (*Article, error)
-	FindAll(query ArticleQuery) ([]Article, int64, error) // 回傳文章列表、總筆數、錯誤
-	Update(article *Article) error
-	Delete(id uint) error
+	Create(ctx context.Context, article *Article) error
+	FindByID(ctx context.Context, id uint) (*Article, error)
+	FindAll(ctx context.Context, query ArticleQuery) ([]Article, int64, error) // 回傳文章列表、總筆數、錯誤
+	Update(ctx context.Context, article *Article) error
+	Delete(ctx context.Context, id uint) error
 }

@@ -16,7 +16,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 )
+
+// compensateTimeout 整段補償的時間上限
+const compensateTimeout = 10 * time.Second
 
 // safeCall 安全地執行函式，將 panic 轉換為 error 回傳
 // 確保即使步驟 panic，Saga 也能繼續執行後續的補償動作
@@ -124,7 +128,11 @@ func (s *Saga) Run(ctx context.Context) (*Result, error) {
 			)
 
 			// 反向補償所有已完成的步驟
-			compErrors := s.compensate(ctx, completedSteps)
+			// 補償一定要做完：原本的 ctx 可能已經被取消（例如使用者斷線），
+			// 用 WithoutCancel 保留 ctx 裡的值（trace 等）但不受取消影響，再加上逾時避免補償卡住
+			compCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), compensateTimeout)
+			compErrors := s.compensate(compCtx, completedSteps)
+			cancel()
 
 			result := &Result{
 				Success:    false,

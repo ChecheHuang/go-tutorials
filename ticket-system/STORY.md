@@ -166,7 +166,7 @@
 
 如果做到一半突然停電，重新開店時，莉莉第一件事就是翻開日記：**沒打勾也沒打叉的那幾行**，就是「票扣了、小卡寫了，可是不知道錢收了沒」的單子。莉莉的規矩是：**這種單子一律作廢**，小卡塗成灰色，票放回計票板，寫上叉叉。
 
-> 這就是 **WAL（Write-Ahead Log）**：`internal/wal/wal.go`。`wal.Open("ticket.wal")` 開一個 append-only 的 JSON Lines 檔案；`GrabTicket` 動庫存前先 `Write` 一筆 `pending`，`CompletePayment` 付款成功 `Commit`、失敗 `Fail`。每次寫入都會 `fsync`，停電也不會掉。啟動時 `main.go` 先呼叫 `TicketUsecase.RecoverFromWAL()`：把 `Recover()` 找到的 `pending` 記錄對應的訂單改成 `cancelled`，接著 `seedEvents` 依 DB 重算庫存，票就回來了。
+> 這就是 **WAL（Write-Ahead Log）**：`internal/wal/wal.go`。`wal.Open("ticket.wal")` 開一個 append-only 的 JSON Lines 檔案；`GrabTicket` 動庫存前先 `Write` 一筆 `pending`，`CompletePayment` 付款成功 `Commit`、失敗 `Fail`。每次寫入都會 `fsync`，停電也不會掉。啟動時 `main.go` 先呼叫 `TicketUsecase.RecoverFromWAL(ctx)`：把 `Recover()` 找到的 `pending` 記錄對應的訂單改成 `cancelled`，接著 `seedEvents` 依 DB 重算庫存，票就回來了。
 
 ### 第二本：反悔清單
 
@@ -236,7 +236,7 @@
 | 螢幕上的剩餘票數 | `stock.updated` 推送 | `internal/worker/stock_broadcaster.go` |
 | 訂單本子 vs 查詢櫃台 | **CQRS** 寫 / 讀 Repository | `internal/repository/order_write_repository.go`、`order_read_repository.go` |
 | 停電也不會不見的日記 | **WAL**（JSON Lines 檔案 + fsync） | `internal/wal/wal.go` |
-| 重新開店先翻日記、作廢沒打勾的單 | `RecoverFromWAL()` 取消崩潰前的 pending 訂單 | `internal/usecase/ticket_usecase.go`、`cmd/server/main.go` |
+| 重新開店先翻日記、作廢沒打勾的單 | `RecoverFromWAL(ctx)` 取消崩潰前的 pending 訂單 | `internal/usecase/ticket_usecase.go`、`cmd/server/main.go` |
 | 反悔清單 | **Saga**：扣庫存 → 建訂單 → 送付款佇列 | `internal/saga/saga.go`、`internal/usecase/ticket_usecase.go` |
 | 已處理印章簿 | **Idempotency**：付款 Worker 的 `TryMark` | `internal/idempotency/store.go`、`internal/worker/payment_worker.go` |
 | 排班表產生器 | **Wire** 編譯期依賴注入 | `internal/di/` |

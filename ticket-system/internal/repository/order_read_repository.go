@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"context"
+
 	"ticket-system/internal/domain"
 
 	"gorm.io/gorm"
@@ -13,9 +15,9 @@ func NewOrderReadRepository(db *gorm.DB) domain.OrderReadRepository {
 	return &orderReadRepository{db: db}
 }
 
-func (r *orderReadRepository) FindByID(id uint) (*domain.OrderView, error) {
+func (r *orderReadRepository) FindByID(ctx context.Context, id uint) (*domain.OrderView, error) {
 	var view domain.OrderView
-	err := r.db.Table("orders").
+	err := r.db.WithContext(ctx).Table("orders").
 		Select("orders.id, orders.event_id, events.name as event_name, orders.user_id, orders.quantity, orders.amount, orders.status, orders.created_at").
 		Joins("LEFT JOIN events ON events.id = orders.event_id").
 		Where("orders.id = ?", id).
@@ -29,9 +31,9 @@ func (r *orderReadRepository) FindByID(id uint) (*domain.OrderView, error) {
 	return &view, nil
 }
 
-func (r *orderReadRepository) FindByUserID(userID string) ([]domain.OrderView, error) {
+func (r *orderReadRepository) FindByUserID(ctx context.Context, userID string) ([]domain.OrderView, error) {
 	var views []domain.OrderView
-	err := r.db.Table("orders").
+	err := r.db.WithContext(ctx).Table("orders").
 		Select("orders.id, orders.event_id, events.name as event_name, orders.user_id, orders.quantity, orders.amount, orders.status, orders.created_at").
 		Joins("LEFT JOIN events ON events.id = orders.event_id").
 		Where("orders.user_id = ?", userID).
@@ -40,9 +42,9 @@ func (r *orderReadRepository) FindByUserID(userID string) ([]domain.OrderView, e
 	return views, err
 }
 
-func (r *orderReadRepository) FindByEventID(eventID uint) ([]domain.OrderView, error) {
+func (r *orderReadRepository) FindByEventID(ctx context.Context, eventID uint) ([]domain.OrderView, error) {
 	var views []domain.OrderView
-	err := r.db.Table("orders").
+	err := r.db.WithContext(ctx).Table("orders").
 		Select("orders.id, orders.event_id, events.name as event_name, orders.user_id, orders.quantity, orders.amount, orders.status, orders.created_at").
 		Joins("LEFT JOIN events ON events.id = orders.event_id").
 		Where("orders.event_id = ?", eventID).

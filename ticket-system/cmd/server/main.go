@@ -81,13 +81,13 @@ func main() {
 	// === 5. WAL 恢復（第 40 課）===
 	// 上次如果在搶票途中崩潰，把那些做到一半的訂單取消。
 	// 必須在 seedEvents 之前：seedEvents 會依 DB 重算庫存，被取消的票自然回到庫存。
-	if err := app.TicketUsecase.RecoverFromWAL(); err != nil {
+	if err := app.TicketUsecase.RecoverFromWAL(ctx); err != nil {
 		slog.Error("WAL 恢復失敗", "error", err)
 		os.Exit(1)
 	}
 
 	// === 6. 填入示範活動 ===
-	seedEvents(app.DB, app.TicketUsecase)
+	seedEvents(ctx, app.DB, app.TicketUsecase)
 
 	// === 7. 路由 ===
 	gin.SetMode(gin.ReleaseMode)
@@ -153,7 +153,8 @@ func main() {
 }
 
 // seedEvents 填入示範活動並初始化 Redis 庫存
-func seedEvents(db *gorm.DB, uc *usecase.TicketUsecase) {
+func seedEvents(ctx context.Context, db *gorm.DB, uc *usecase.TicketUsecase) {
+	db = db.WithContext(ctx)
 	var count int64
 	db.Model(&domain.Event{}).Count(&count)
 	if count > 0 {
@@ -166,7 +167,7 @@ func seedEvents(db *gorm.DB, uc *usecase.TicketUsecase) {
 				Where("event_id = ? AND status IN ?", e.ID, []domain.OrderStatus{domain.OrderPending, domain.OrderPaid}).
 				Select("COALESCE(SUM(quantity), 0)").Scan(&sold)
 			remaining := e.TotalTickets - int(sold)
-			uc.InitStock(context.Background(), e.ID, remaining)
+			uc.InitStock(ctx, e.ID, remaining)
 		}
 		return
 	}
@@ -179,7 +180,7 @@ func seedEvents(db *gorm.DB, uc *usecase.TicketUsecase) {
 
 	for i := range events {
 		db.Create(&events[i])
-		uc.InitStock(context.Background(), events[i].ID, events[i].TotalTickets)
+		uc.InitStock(ctx, events[i].ID, events[i].TotalTickets)
 	}
 	slog.Info("示範活動已建立", "count", len(events))
 }

@@ -48,7 +48,7 @@ func (h *CommentHandler) Create(c *gin.Context) {
 
 	userID := c.GetUint("user_id")
 
-	comment, err := h.commentUsecase.Create(uint(articleID), userID, req)
+	comment, err := h.commentUsecase.Create(c.Request.Context(), uint(articleID), userID, req)
 	if err != nil {
 		handleError(c, err)
 		return
@@ -73,7 +73,7 @@ func (h *CommentHandler) GetByArticleID(c *gin.Context) {
 		return
 	}
 
-	comments, err := h.commentUsecase.GetByArticleID(uint(articleID))
+	comments, err := h.commentUsecase.GetByArticleID(c.Request.Context(), uint(articleID))
 	if err != nil {
 		handleError(c, err)
 		return
@@ -110,7 +110,7 @@ func (h *CommentHandler) Update(c *gin.Context) {
 
 	userID := c.GetUint("user_id")
 
-	comment, err := h.commentUsecase.Update(uint(id), userID, req)
+	comment, err := h.commentUsecase.Update(c.Request.Context(), uint(id), userID, req)
 	if err != nil {
 		handleError(c, err)
 		return
@@ -139,7 +139,7 @@ func (h *CommentHandler) Delete(c *gin.Context) {
 
 	userID := c.GetUint("user_id")
 
-	if err := h.commentUsecase.Delete(uint(id), userID); err != nil {
+	if err := h.commentUsecase.Delete(c.Request.Context(), uint(id), userID); err != nil {
 		handleError(c, err)
 		return
 	}

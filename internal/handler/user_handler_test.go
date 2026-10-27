@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +19,7 @@ import (
 // === Mock User Usecase ===
 type mockUserUsecase struct{}
 
-func (m *mockUserUsecase) Register(req domain.RegisterRequest) (*domain.User, error) {
+func (m *mockUserUsecase) Register(_ context.Context, req domain.RegisterRequest) (*domain.User, error) {
 	if req.Email == "duplicate@example.com" {
 		return nil, apperror.Wrap(apperror.ErrConflict, "信箱已被使用")
 	}
@@ -29,7 +30,7 @@ func (m *mockUserUsecase) Register(req domain.RegisterRequest) (*domain.User, er
 	}, nil
 }
 
-func (m *mockUserUsecase) Login(req domain.LoginRequest) (*domain.LoginResponse, error) {
+func (m *mockUserUsecase) Login(_ context.Context, req domain.LoginRequest) (*domain.LoginResponse, error) {
 	if req.Password == "wrong" {
 		return nil, apperror.Wrap(apperror.ErrUnauthorized, "信箱或密碼錯誤")
 	}
@@ -39,7 +40,7 @@ func (m *mockUserUsecase) Login(req domain.LoginRequest) (*domain.LoginResponse,
 	}, nil
 }
 
-func (m *mockUserUsecase) GetByID(id uint) (*domain.User, error) {
+func (m *mockUserUsecase) GetByID(_ context.Context, id uint) (*domain.User, error) {
 	if id == 999 {
 		return nil, apperror.Wrap(apperror.ErrNotFound, "使用者不存在")
 	}
