@@ -3,6 +3,7 @@ package config
 import (
 	"log"
 	"strings"
+	"time"
 
 	"github.com/spf13/viper"
 )
@@ -23,7 +24,10 @@ type ServerConfig struct {
 }
 
 type DatabaseConfig struct {
-	DSN string
+	DSN             string
+	MaxOpenConns    int           // 連線池上限（第 48 課）：不設的話預設無上限，流量一大就把 DB 打爆
+	MaxIdleConns    int           // 閒置連線保留數
+	ConnMaxLifetime time.Duration // 連線最長存活時間，避免用到被 DB / 防火牆悄悄斷掉的舊連線
 }
 
 type WALConfig struct {
@@ -55,6 +59,9 @@ func Load() *Config {
 	v.SetDefault("server.mode", "debug")
 	v.SetDefault("server.allowed_origins", []string{})
 	v.SetDefault("database.dsn", "ticket.db")
+	v.SetDefault("database.max_open_conns", 10)
+	v.SetDefault("database.max_idle_conns", 10)
+	v.SetDefault("database.conn_max_lifetime", "30m")
 	v.SetDefault("wal.path", "ticket.wal")
 	v.SetDefault("redis.addr", "localhost:6379")
 	v.SetDefault("redis.password", "")
@@ -76,10 +83,15 @@ func Load() *Config {
 			Mode:           v.GetString("server.mode"),
 			AllowedOrigins: v.GetStringSlice("server.allowed_origins"),
 		},
-		Database: DatabaseConfig{DSN: v.GetString("database.dsn")},
-		WAL:      WALConfig{Path: v.GetString("wal.path")},
-		Redis:    RedisConfig{Addr: v.GetString("redis.addr"), Password: v.GetString("redis.password"), DB: v.GetInt("redis.db")},
-		Log:      LogConfig{Level: v.GetString("log.level"), Format: v.GetString("log.format")},
-		GRPC:     GRPCConfig{Port: v.GetString("grpc.port")},
+		Database: DatabaseConfig{
+			DSN:             v.GetString("database.dsn"),
+			MaxOpenConns:    v.GetInt("database.max_open_conns"),
+			MaxIdleConns:    v.GetInt("database.max_idle_conns"),
+			ConnMaxLifetime: v.GetDuration("database.conn_max_lifetime"),
+		},
+		WAL:   WALConfig{Path: v.GetString("wal.path")},
+		Redis: RedisConfig{Addr: v.GetString("redis.addr"), Password: v.GetString("redis.password"), DB: v.GetInt("redis.db")},
+		Log:   LogConfig{Level: v.GetString("log.level"), Format: v.GetString("log.format")},
+		GRPC:  GRPCConfig{Port: v.GetString("grpc.port")},
 	}
 }

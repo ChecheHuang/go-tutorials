@@ -1,6 +1,6 @@
 # Go 後端工程師學習路線圖
 
-> 42 堂課，從零到 Staff/Principal 級 Go 後端工程師。
+> 52 堂課，從零到能獨立負責 Go 後端服務的工程師；第八階段補上 Go 底層與事故演練。
 > 搭配兩個實戰專案：部落格 API + 搶票系統。
 
 ## 課程總覽
@@ -56,6 +56,17 @@
 | 40 | [分散式容錯](tutorials/40-failure-modeling/) | WAL、Saga、冪等性、Outbox | ⚫ Staff |
 | 41 | [高可用架構](tutorials/41-high-availability/) | Sentinel、Failover、六層流量防線 | ⚫ Staff |
 | 42 | [分散式一致性](tutorials/42-distributed-consistency/) | CAP、Inventory Token、分散式鎖 | ⚫ Staff |
+| | **第八階段：Go 底層與事故演練** | | |
+| 43 | [GMP 排程器](tutorials/43-gmp-scheduler/) | G/M/P、work stealing、搶佔、`schedtrace` | ⚫ Staff |
+| 44 | [垃圾回收](tutorials/44-garbage-collector/) | 三色標記、`GOGC`、`GOMEMLIMIT`、`gctrace` | ⚫ Staff |
+| 45 | [逃逸分析與記憶體配置](tutorials/45-escape-analysis/) | stack vs heap、`-gcflags=-m`、`sync.Pool` | ⚫ Staff |
+| 46 | [Go 常見陷阱](tutorials/46-go-gotchas/) | nil interface、loop 變數、slice 共用底層陣列 | 🔴 資深 |
+| 47 | [事故演練：Goroutine 洩漏](tutorials/47-incident-goroutine-leak/) | 症狀判讀、pprof goroutine、修正與預防 | ⚫ Staff |
+| 48 | [事故演練：DB 連線池耗盡](tutorials/48-incident-db-pool/) | `sql.DB.Stats`、rows 未關閉、N+1、慢查詢 | ⚫ Staff |
+| 49 | [事故演練：記憶體一直漲](tutorials/49-incident-memory-growth/) | heap profile、無上限快取、slice 持有大陣列 | ⚫ Staff |
+| 50 | [事故演練：死鎖](tutorials/50-incident-deadlock/) | 加鎖順序、goroutine dump、逾時保護 | ⚫ Staff |
+| 51 | [事故演練：連鎖失敗與容量估算](tutorials/51-incident-cascading-failure/) | 重試風暴、bulkhead、load shedding、Little's Law | ⚫ Staff |
+| 52 | [Code Review 實戰](tutorials/52-code-review/) | 9 個藏著問題的 PR、review 優先順序與 comment 寫法 | ⚫ Staff |
 
 ---
 
@@ -195,6 +206,31 @@ graph TB
 
     M7["🏁 里程碑 7：能獨立設計高可用分散式系統"]:::milestone
     L42 --> M7
+
+    L43("43 GMP 排程器"):::staff
+    L44("44 垃圾回收"):::staff
+    L45("45 逃逸分析"):::staff
+    L46("46 常見陷阱"):::advanced
+    L47("47 事故：Goroutine 洩漏"):::staff
+    L48("48 事故：連線池耗盡"):::staff
+    L49("49 事故：記憶體一直漲"):::staff
+    L50("50 事故：死鎖"):::staff
+    L51("51 事故：連鎖失敗"):::staff
+    L52("52 Code Review"):::staff
+
+    M7 --> L43
+    L43 --> L44
+    L44 --> L45
+    L45 --> L46
+    L46 --> L47
+    L47 --> L48
+    L48 --> L49
+    L49 --> L50
+    L50 --> L51
+    L51 --> L52
+
+    M8["🏁 里程碑 8：能追查線上事故、看懂 runtime 行為"]:::milestone
+    L52 --> M8
 ```
 
 ---
@@ -260,6 +296,10 @@ graph LR
 ### 🏁 里程碑 7：韌性與容錯（第 39-42 課）
 
 > **練習**：搶票系統加上 Circuit Breaker、WAL crash recovery、Saga 補償、六層流量防線。
+
+### 🏁 里程碑 8：Go 底層與事故演練（第 43-52 課）
+
+> **練習**：對搶票系統做一次完整的壓測與容量估算，用 pprof 找出瓶頸；把 47–51 章的事故各寫一份 postmortem；用 52 章的 checklist review 自己寫過的一段程式。
 
 ---
 

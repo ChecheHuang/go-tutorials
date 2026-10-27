@@ -3,6 +3,7 @@ package wal
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -146,7 +147,7 @@ func TestWAL_Open_SurvivesRestart(t *testing.T) {
 	require.NoError(t, err)
 	defer w2.Close()
 
-	assert.Equal(t, 3, w2.Len())
+	assert.Equal(t, 1, w2.Len(), "已完成的記錄不會留在記憶體裡")
 	pending := w2.Recover()
 	require.Len(t, pending, 1)
 	assert.Equal(t, e2.ID, pending[0].ID)
@@ -178,6 +179,59 @@ func TestWAL_Open_SkipsTornLastLine(t *testing.T) {
 	require.NoError(t, err)
 	defer w2.Close()
 	assert.Equal(t, 1, w2.Len(), "寫到一半的記錄應被略過")
+}
+
+func countLines(t *testing.T, path string) int {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return strings.Count(string(data), "\n")
+}
+
+func TestWAL_CompactsWhileRunning(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.wal")
+	w, err := Open(path)
+	require.NoError(t, err)
+	defer w.Close()
+
+	// 寫 1000 筆並全部完成，總共會寫 2000 行，超過壓縮門檻
+	for i := 0; i < compactMinLines; i++ {
+		e, err := w.Write("op", "")
+		require.NoError(t, err)
+		require.NoError(t, w.Commit(e.ID))
+	}
+	keep, err := w.Write("op", "still pending")
+	require.NoError(t, err)
+
+	assert.Less(t, countLines(t, path), compactMinLines, "檔案應已被壓縮，不會無限長大")
+	assert.Equal(t, 1, w.Len())
+
+	// 壓縮後仍能正常寫入與恢復
+	require.NoError(t, w.Close())
+	w2, err := Open(path)
+	require.NoError(t, err)
+	defer w2.Close()
+	pending := w2.Recover()
+	require.Len(t, pending, 1)
+	assert.Equal(t, keep.ID, pending[0].ID)
+}
+
+func TestWAL_Open_CompactsFinishedEntries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.wal")
+	w1, err := Open(path)
+	require.NoError(t, err)
+	for i := 0; i < 10; i++ {
+		e, err := w1.Write("op", "")
+		require.NoError(t, err)
+		require.NoError(t, w1.Fail(e.ID))
+	}
+	require.NoError(t, w1.Close())
+	assert.Equal(t, 20, countLines(t, path))
+
+	w2, err := Open(path)
+	require.NoError(t, err)
+	defer w2.Close()
+	assert.Equal(t, 0, countLines(t, path), "重新開啟時應只保留 pending 的記錄")
 }
 
 func TestWAL_RecoverReturnsCopy(t *testing.T) {

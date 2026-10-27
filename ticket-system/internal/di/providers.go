@@ -37,8 +37,19 @@ func ProvideDB(cfg *config.Config) (*gorm.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.AutoMigrate(&domain.Event{}, &domain.Order{})
-	slog.Info("資料庫就緒", "dsn", cfg.Database.DSN)
+	// 連線池上限（第 48 課）：database/sql 預設不限制開啟的連線數
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, err
+	}
+	sqlDB.SetMaxOpenConns(cfg.Database.MaxOpenConns)
+	sqlDB.SetMaxIdleConns(cfg.Database.MaxIdleConns)
+	sqlDB.SetConnMaxLifetime(cfg.Database.ConnMaxLifetime)
+
+	if err := db.AutoMigrate(&domain.Event{}, &domain.Order{}); err != nil {
+		return nil, err
+	}
+	slog.Info("資料庫就緒", "dsn", cfg.Database.DSN, "max_open_conns", cfg.Database.MaxOpenConns)
 	return db, nil
 }
 

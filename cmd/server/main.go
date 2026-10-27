@@ -67,7 +67,16 @@ func main() {
 		slog.Error("資料庫連線失敗", "error", err)
 		os.Exit(1)
 	}
-	slog.Info("資料庫連線成功", "dsn", cfg.Database.DSN)
+	// 連線池上限（第 48 課）：database/sql 預設不限制開啟的連線數
+	sqlDB, err := db.DB()
+	if err != nil {
+		slog.Error("取得資料庫連線池失敗", "error", err)
+		os.Exit(1)
+	}
+	sqlDB.SetMaxOpenConns(cfg.Database.MaxOpenConns)
+	sqlDB.SetMaxIdleConns(cfg.Database.MaxIdleConns)
+	sqlDB.SetConnMaxLifetime(cfg.Database.ConnMaxLifetime)
+	slog.Info("資料庫連線成功", "dsn", cfg.Database.DSN, "max_open_conns", cfg.Database.MaxOpenConns)
 
 	// TS: 類似 `prisma migrate deploy` / TypeORM synchronize: true。差別：AutoMigrate 由 struct 推出 schema，在程式啟動時執行，不是獨立的 CLI 步驟。
 	if err := db.AutoMigrate(&domain.User{}, &domain.Article{}, &domain.Comment{}); err != nil {

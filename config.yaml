@@ -7,6 +7,9 @@ server:
 
 database:
   dsn: "blog.db"   # SQLite 檔案路徑
+  max_open_conns: 10       # 連線池上限（第 48 課）
+  max_idle_conns: 10
+  conn_max_lifetime: "30m"
 
 jwt:
   secret: "my-secret-key-change-in-production"

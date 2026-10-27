@@ -14,12 +14,14 @@ const (
 
 // Order 定義訂單實體（CQRS Write Model）
 type Order struct {
-	ID        uint        `json:"id" gorm:"primaryKey"`
-	EventID   uint        `json:"event_id" gorm:"index;not null"`
-	UserID    string      `json:"user_id" gorm:"index;not null"` // 簡化為字串，不做真實認證
+	ID uint `json:"id" gorm:"primaryKey"`
+	// idx_order_event_user_status 是 HasActiveOrder / CancelPending 用的複合索引：
+	// WHERE event_id = ? AND user_id = ? AND status ... 一次就能定位，不必用單欄索引再逐筆過濾
+	EventID   uint        `json:"event_id" gorm:"index;index:idx_order_event_user_status,priority:1;not null"`
+	UserID    string      `json:"user_id" gorm:"index;index:idx_order_event_user_status,priority:2;not null"` // 簡化為字串，不做真實認證
 	Quantity  int         `json:"quantity" gorm:"not null;default:1"`
 	Amount    float64     `json:"amount" gorm:"not null"`
-	Status    OrderStatus `json:"status" gorm:"size:20;not null;default:pending"`
+	Status    OrderStatus `json:"status" gorm:"size:20;not null;default:pending;index:idx_order_event_user_status,priority:3"`
 	CreatedAt time.Time   `json:"created_at"`
 	UpdatedAt time.Time   `json:"updated_at"`
 

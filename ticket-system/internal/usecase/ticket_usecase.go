@@ -203,13 +203,16 @@ func (u *TicketUsecase) GrabTicket(ctx context.Context, cmd domain.OrderCommand)
 
 // CompletePayment 付款結果出來後收尾（由付款 Worker 呼叫）
 //
-//   - 付款成功：訂單改 paid，WAL Commit
+//   - 付款成功：訂單改 paid，釋放記憶體中的佔位（之後靠 DB 的 HasActiveOrder 擋重搶），WAL Commit
 //   - 付款失敗：訂單改 failed，票加回庫存、釋放「每人每場限一筆」的佔位讓使用者可以重搶，WAL Fail
 func (u *TicketUsecase) CompletePayment(ctx context.Context, order *domain.Order, paid bool) error {
 	if paid {
 		if err := u.orderWrite.UpdateStatus(order.ID, domain.OrderPaid); err != nil {
 			return err
 		}
+		// 佔位只需要擋住「付款還沒結束」這段時間；付完款後 DB 裡已有 paid 訂單，
+		// HasActiveOrder 會擋住重搶。不釋放的話，每個買過票的人都會永遠留一個 key 在記憶體裡
+		u.idem.Unmark(userGrabKey(order.EventID, order.UserID))
 		return u.wal.Commit(order.WALID)
 	}
 

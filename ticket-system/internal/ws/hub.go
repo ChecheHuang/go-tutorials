@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
+
+// writeWait 每次寫入（廣播）的逾時
+const writeWait = 5 * time.Second
 
 // Hub 管理所有 WebSocket 連線
 // TS: const clients = new Set<WebSocket>()（ws 套件），或直接用 socket.io 的 io.sockets。差別：Node 單執行緒不用鎖；Go 的 Register/Broadcast 可能在不同 goroutine 同時發生，要 RWMutex 保護。
@@ -75,6 +79,8 @@ func (h *Hub) Broadcast(data any) {
 	var failed []*websocket.Conn
 	// TS: for (const ws of clients) if (ws.readyState === WebSocket.OPEN) ws.send(msg)。差別：Go 不先檢查狀態，直接寫、寫失敗就收集起來事後 Unregister。
 	for _, conn := range conns {
+		// 寫入逾時：一個網路卡住的客戶端不能拖住所有人的推播（第 51 課連鎖失敗）
+		conn.SetWriteDeadline(time.Now().Add(writeWait))
 		if err := conn.WriteMessage(websocket.TextMessage, msg); err != nil {
 			slog.Warn("WebSocket 發送失敗", "error", err)
 			failed = append(failed, conn)

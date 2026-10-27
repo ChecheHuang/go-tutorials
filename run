@@ -48,6 +48,9 @@ list_chapters() {
     echo "  基礎設施與高可用 (30–42)"
     ls tutorials/ | grep -E '^(3[0-9]|4[0-2])-' | sed 's/^/    /'
     echo ""
+    echo "  Go 底層與事故演練 (43–52)"
+    ls tutorials/ | grep -E '^(4[3-9]|5[0-2])-' | sed 's/^/    /'
+    echo ""
 }
 
 run_chapter() {

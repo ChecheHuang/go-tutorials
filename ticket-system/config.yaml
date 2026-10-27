@@ -6,6 +6,9 @@ server:
 
 database:
   dsn: "ticket.db"
+  max_open_conns: 10       # 連線池上限（第 48 課）
+  max_idle_conns: 10
+  conn_max_lifetime: "30m"
 
 wal:
   path: "ticket.wal"

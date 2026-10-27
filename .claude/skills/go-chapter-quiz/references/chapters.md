@@ -76,3 +76,18 @@
 | 40 | failure-modeling | 故障建模 | 故障類型、注入測試、降級策略 |
 | 41 | high-availability | 高可用 | 多副本、健康檢查、graceful shutdown |
 | 42 | distributed-consistency | 分散式一致性 | CAP 定理、最終一致性、Saga pattern |
+
+## Go 底層與事故演練
+
+| 編號 | 目錄名稱 | 主題 | 核心考點 |
+|------|---------|------|---------|
+| 43 | gmp-scheduler | GMP 排程器 | G/M/P 角色、本地/全域 run queue、work stealing、搶佔、syscall 時 P 交接、GOMAXPROCS |
+| 44 | garbage-collector | 垃圾回收 | 三色標記清除、write barrier、STW、GOGC、GOMEMLIMIT、gctrace 判讀 |
+| 45 | escape-analysis | 逃逸分析與記憶體配置 | stack vs heap、-gcflags=-m、常見逃逸原因、預先配置容量、sync.Pool、allocs/op |
+| 46 | go-gotchas | Go 常見陷阱 | nil interface、loop 變數捕獲、map 併發寫入、slice 共用底層陣列、defer 在迴圈、resp.Body 未關 |
+| 47 | incident-goroutine-leak | 事故：Goroutine 洩漏 | 症狀判讀、NumGoroutine、pprof goroutine、ctx.Done、有緩衝 channel 修正 |
+| 48 | incident-db-pool | 事故：DB 連線池耗盡 | sql.DB.Stats（InUse/WaitCount）、rows.Close、交易未結束、N+1、EXPLAIN、索引 |
+| 49 | incident-memory-growth | 事故：記憶體一直漲 | ReadMemStats、heap profile inuse vs alloc、無上限快取、子 slice 持有大陣列、Ticker.Stop |
+| 50 | incident-deadlock | 事故：死鎖 | 加鎖順序、Mutex 不可重入、goroutine dump 判讀、deadlock 偵測的限制、逾時保護 |
+| 51 | incident-cascading-failure | 事故：連鎖失敗與容量估算 | timeout、退避+jitter、重試預算、熔斷、bulkhead、load shedding、Little's Law、p99 |
+| 52 | code-review | Code Review 實戰 | check-then-act 競態、事件重播、GORM 查詢陷阱、業務規則缺漏、blocking vs nit、review comment 寫法 |

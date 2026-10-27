@@ -1,11 +1,11 @@
 ---
 name: go-chapter-quiz
-description: Go 語言教學章節互動測驗工具。針對 go-tutorials 專案的 42 堂課，透過問答形式測試使用者對特定章節的掌握程度，答錯時立即講解直到完全理解。使用時機：使用者說「測驗」、「quiz」、「考考我」、「我想測試第 X 章」、「幫我出題」，或任何要測試 Go 教學章節知識的場景。
+description: Go 語言教學章節互動測驗工具。針對 go-tutorials 專案的 52 堂課，透過問答形式測試使用者對特定章節的掌握程度，答錯時立即講解直到完全理解。使用時機：使用者說「測驗」、「quiz」、「考考我」、「我想測試第 X 章」、「幫我出題」，或任何要測試 Go 教學章節知識的場景。
 ---
 
 # Go Chapter Quiz
 
-針對 `tutorials/` 下的 42 堂 Go 課程進行互動式知識測驗。
+針對 `tutorials/` 下的 52 堂 Go 課程進行互動式知識測驗。
 
 ## 工具準備
 
@@ -50,7 +50,8 @@ AskUserQuestion({
         { label: "基礎語法 (01–09)", description: "變數、流程控制、函式、struct、指標、介面、錯誤、套件、slice/map" },
         { label: "Web 開發 (10–18)", description: "整潔架構、HTTP、Gin、JSON、GORM、PostgreSQL、錯誤包裝、Middleware、JWT" },
         { label: "工程品質與進階 (19–29)", description: "測試、設定、日誌、benchmark、Docker、泛型、goroutine、Redis、WebSocket、進階 DB、進階架構" },
-        { label: "基礎設施與高可用 (30–42)", description: "gRPC、Wire、訊息佇列、CQRS、CI/CD、Prometheus、pprof、OpenTelemetry、K8s、熔斷器、高可用、分散式一致性" }
+        { label: "基礎設施與高可用 (30–42)", description: "gRPC、Wire、訊息佇列、CQRS、CI/CD、Prometheus、pprof、OpenTelemetry、K8s、熔斷器、高可用、分散式一致性" },
+        { label: "Go 底層與事故演練 (43–52)", description: "GMP 排程器、GC、逃逸分析、常見陷阱、goroutine 洩漏、連線池耗盡、記憶體暴增、死鎖、連鎖失敗、Code Review" }
       ]
     }
   ]

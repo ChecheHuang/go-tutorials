@@ -4,7 +4,7 @@
 
 這份文件給**寫過 Node.js / TypeScript 後端**的人：把搶票系統的每個機制，對到你在 Node 生態裡會用的工具，並指出**真正不一樣的地方**。
 
-> ⚠️ 先講清楚本專案的實際狀態：WAL（`internal/wal/`）、Saga（`internal/saga/`）、Idempotency（`internal/idempotency/`）都**已接進主流程**——`GrabTicket` 用 Saga 編排、先寫 WAL；`PaymentWorker` 用冪等檢查擋重複訊息；付款結果由 `CompletePayment` 收尾。MQ 仍是用 Go channel 做的 **in-memory** 版本，不是 Kafka / Redis。
+> ⚠️ 先講清楚本專案的架構：搶票主流程用到 WAL（`internal/wal/`）、Saga（`internal/saga/`）、Idempotency（`internal/idempotency/`）——`GrabTicket` 先寫 WAL、再用 Saga 編排；`PaymentWorker` 用冪等檢查擋重複訊息；付款結果由 `CompletePayment` 收尾。MQ 是用 Go channel 做的 **in-memory** 版本，不是 Kafka / Redis。
 
 ---
 

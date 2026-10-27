@@ -4,7 +4,7 @@
 //
 //	Message Queue、Circuit Breaker、OpenTelemetry、CQRS
 //
-// === 第 40 課的可靠性模式（已接進搶票流程）===
+// === 第 40 課的可靠性模式 ===
 //
 //  1. WAL (Write-Ahead Log) — internal/wal/
 //     搶票時先寫一筆 pending 記錄到 ticket.wal，付款處理完才 Commit / Fail。

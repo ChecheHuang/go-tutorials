@@ -29,7 +29,10 @@ type ServerConfig struct {
 
 // DatabaseConfig 定義資料庫相關設定
 type DatabaseConfig struct {
-	DSN string
+	DSN             string
+	MaxOpenConns    int           // 連線池上限（第 48 課）：不設的話預設無上限
+	MaxIdleConns    int           // 閒置連線保留數（預設只有 2）
+	ConnMaxLifetime time.Duration // 連線最長存活時間
 }
 
 // JWTConfig 定義 JWT 認證相關設定
@@ -67,6 +70,9 @@ func Load() *Config {
 	v.SetDefault("server.mode", "debug")
 	v.SetDefault("server.allowed_origins", []string{}) // 預設空陣列，debug 模式下允許所有來源
 	v.SetDefault("database.dsn", "blog.db")
+	v.SetDefault("database.max_open_conns", 10)
+	v.SetDefault("database.max_idle_conns", 10)
+	v.SetDefault("database.conn_max_lifetime", "30m")
 	v.SetDefault("jwt.secret", "my-secret-key-change-in-production")
 	v.SetDefault("jwt.expiration", "24h")
 	v.SetDefault("log.level", "info")
@@ -108,7 +114,10 @@ func Load() *Config {
 			AllowedOrigins: v.GetStringSlice("server.allowed_origins"),
 		},
 		Database: DatabaseConfig{
-			DSN: v.GetString("database.dsn"),
+			DSN:             v.GetString("database.dsn"),
+			MaxOpenConns:    v.GetInt("database.max_open_conns"),
+			MaxIdleConns:    v.GetInt("database.max_idle_conns"),
+			ConnMaxLifetime: v.GetDuration("database.conn_max_lifetime"),
 		},
 		JWT: JWTConfig{
 			Secret:     jwtSecret,

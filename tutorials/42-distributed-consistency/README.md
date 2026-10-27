@@ -824,4 +824,4 @@ Martin Kleppmann（《Designing Data-Intensive Applications》作者）指出 Re
 
 ## 下一課預告
 
-恭喜你完成了整個 42 課的旅程！回顧 `ROADMAP.md` 規劃你的進階學習方向。
+**第四十三課：GMP 排程器（The Go Scheduler）** — 進入第八階段「Go 底層與事故演練」：goroutine 到底怎麼被排到 CPU 上跑？G、M、P 各是什麼？用 `GODEBUG=schedtrace` 親眼看排程器工作。
