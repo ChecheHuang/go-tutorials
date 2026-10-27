@@ -437,11 +437,11 @@ done
 |------|------|
 | `ticket-system/pkg/circuitbreaker/breaker.go` | gobreaker 設定：連續失敗 `maxFailures` 次開啟、`Timeout` 後轉 Half-Open、Half-Open 放 `MaxRequests: 3` 個、Closed 狀態每 `Interval: 30s` 清一次計數 |
 | `ticket-system/internal/di/providers.go` | `NewBreaker(..."payment-service", 5, 10*time.Second)`：連續 5 次失敗就熔斷 10 秒；付款服務模擬 `NewServer(0.2, 100*time.Millisecond)`（20% 失敗、延遲 100ms）；付款 Worker 數 `3` |
-| `ticket-system/internal/worker/payment_worker.go` | 3 個 Worker 本身就是 **bulkhead**：同時最多 3 筆付款。用 Little's Law：λ = 3 / 0.1s = **30 筆/秒**。注意兩件事：① `ProcessPayment(ctx, ...)` 用的是整個程式生命週期的 ctx，**沒有單次呼叫逾時**——付款服務變慢時不會產生錯誤，熔斷器也就不會跳；② 付款服務回 `Success: false` 時 `err` 是 `nil`，gobreaker 只把 `err != nil` 算失敗，所以那 20% 的「付款失敗」**不會**讓熔斷器跳（這是對的：卡被拒不是服務故障） |
-| `ticket-system/internal/mq/broker.go` | `Publish` 的 buffer 是 1000（`ProvideBroker`），滿了就丟訊息——這是一種 load shedding，但丟掉的是**已經建好的訂單**，訂單會卡在 pending 直到下次啟動的 WAL 恢復。搶票速率長時間 > 30 筆/秒時就會發生 |
+| `ticket-system/internal/worker/payment_worker.go` | 3 個 Worker 本身就是 **bulkhead**：同時最多 3 筆付款。用 Little's Law：λ = 3 / 0.1s = **30 筆/秒**。每次呼叫付款服務都用 `context.WithTimeout(ctx, paymentTimeout)`（3 秒）包起來：付款服務變慢時會變成逾時錯誤，熔斷器才看得到。付款服務把「閘道暫時不可用」回成 gRPC `Unavailable` 錯誤，計入熔斷；`Success: false` 只留給「卡片被拒」這類業務拒絕——服務本身是健康的，不該讓熔斷器跳 |
+| `ticket-system/internal/mq/broker.go` | buffer 是 1000（`ProvideBroker`）。兩種發布方式：`Publish` 給「丟了也沒關係」的通知（剩餘票數廣播），滿了就丟；`TryPublish` 給「一定要有人處理」的待付款訂單，滿了回傳 `ErrQueueFull`。`GrabTicket` 的 Saga 拿到這個錯誤就補償（取消訂單、歸還庫存），使用者收到 **503**——這是在入口做 load shedding，而不是把訂單收下來再弄丟。搶票速率長時間 > 30 筆/秒時就會觸發 |
 | `ticket-system/internal/wal/wal.go` | `persist` 每寫一行就 `Sync()`（fsync），而且是在 `w.mu` 裡做：所有搶票共用一把鎖排隊 fsync。每筆訂單 2 次（`GrabTicket` 寫 pending、`CompletePayment` 寫 committed / failed）。本課在這台機器量到 fsync 約 0.3～0.5ms → 單機上限約 1,100～1,600 筆/秒；雲端硬碟常見 1～10ms → 只剩 50～500 筆/秒。要更快就得 group commit（一次 fsync 多筆） |
 | `ticket-system/internal/ws/hub.go` | `Broadcast` 對每條連線先 `SetWriteDeadline`（`writeWait` 5 秒）再寫：一個網路卡住的瀏覽器，不能拖住所有人的即時推播——這就是「每個對外 I/O 都要有逾時」 |
-| `ticket-system/cmd/server/main.go` | `http.Server{Addr, Handler}` 沒有設 `ReadTimeout` / `WriteTimeout` / `ReadHeaderTimeout`；部落格的 `cmd/server/main.go` 有設 15 秒，可以對照 |
+| `ticket-system/cmd/server/main.go` | `http.Server` 設了 `ReadHeaderTimeout` 5s、`ReadTimeout` 10s、`WriteTimeout` 15s、`IdleTimeout` 60s，慢速或惡意的客戶端不能把連線一直佔著；WebSocket 不受影響（gorilla/websocket 升級時會清掉這些期限，改由心跳管理） |
 | `pkg/cache/cache.go`、`internal/handler/health_handler.go` | 部落格連 Redis 時用 `context.WithTimeout`（3s / 2s），Redis 掛了 readiness 仍回 ok（graceful degradation）——逾時 + 降級的正面例子 |
 | `tutorials/39-circuit-breaker` | gobreaker v2 的完整用法、Retry + Backoff、Fallback |
 
@@ -521,7 +521,7 @@ func (a *fixedAPI) Handle(ctx context.Context) error {
 2. 把 `fixedAPI` 的 bulkhead 從 12 改成 50，再改成 5，比較成功率與 p99。用 Little's Law 解釋最佳值為什麼在 10～12 附近。
 3. 拿掉 full jitter（固定睡 `backoff`），在錯誤版和修正版之間做一個「有退避但沒 jitter」的版本，觀察下游呼叫/秒是否出現週期性的尖峰。
 4. 為 `loadTest` 加上 `p99.9`，並把每個 RPS 階段跑 1 秒，看看拐點附近 p99.9 和 p99 的差距。
-5. 為 ticket-system 的付款 Worker 加上單次呼叫逾時（例如 2 秒），並用 gobreaker 的 `IsExcluded` 讓「關機時的 ctx 取消」不計入失敗。
+5. ticket-system 的付款 Worker 關機時，`ctx` 被取消造成的錯誤目前也會被 gobreaker 算成失敗。用 gobreaker 的 `IsExcluded` 讓 `context.Canceled` 不計入失敗，並寫一個測試驗證。
 
 ## 下一課預告
 

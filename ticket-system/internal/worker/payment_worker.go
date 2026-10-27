@@ -18,6 +18,9 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// paymentTimeout 單次呼叫付款服務的逾時：下游卡住時不能讓 worker 永遠等下去（第 51 課）
+const paymentTimeout = 3 * time.Second
+
 // OrderCompleter 付款結果出來後負責收尾的對象（由 usecase.TicketUsecase 實作）
 //
 // 介面定義在使用方（worker），worker 不需要知道收尾細節（改狀態、歸還庫存、WAL）
@@ -129,7 +132,9 @@ func (w *PaymentWorker) processOrder(ctx context.Context, workerID int, order *d
 	// 透過 Circuit Breaker 呼叫支付服務
 	// TS: const breaker = new CircuitBreaker(callPayment, opts); await breaker.fire(req)（opossum）。差別：gobreaker v2 用泛型 CircuitBreaker[*PaymentResponse]，回傳值不用再轉型。
 	resp, err := w.breaker.Execute(func() (*payment.PaymentResponse, error) {
-		return w.paymentSvc.ProcessPayment(ctx, &payment.PaymentRequest{
+		callCtx, cancel := context.WithTimeout(ctx, paymentTimeout)
+		defer cancel()
+		return w.paymentSvc.ProcessPayment(callCtx, &payment.PaymentRequest{
 			OrderID: order.ID,
 			UserID:  order.UserID,
 			Amount:  order.Amount,

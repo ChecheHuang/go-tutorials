@@ -109,7 +109,16 @@ func main() {
 	// === 8. 啟動伺服器 + Graceful Shutdown ===
 	printBanner(cfg.Server.Port)
 
-	srv := &http.Server{Addr: ":" + cfg.Server.Port, Handler: r}
+	// 逾時（第 51 課）：沒有這些設定，慢速或惡意的客戶端可以把連線一直佔著。
+	// WebSocket 不受影響：gorilla/websocket 升級連線時會清掉這些期限，改由 ws_handler 的心跳管理。
+	srv := &http.Server{
+		Addr:              ":" + cfg.Server.Port,
+		Handler:           r,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {

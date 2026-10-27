@@ -3,6 +3,7 @@
 package mq
 
 import (
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -72,6 +73,44 @@ func (b *Broker) Publish(topic string, payload any) {
 			slog.Warn("訊息佇列已滿，丟棄訊息", "topic", topic)
 		}
 	}
+}
+
+// TryPublish 的錯誤：呼叫端可以據此決定要不要回絕請求或補償
+var (
+	ErrBrokerClosed = errors.New("broker 已關閉")
+	ErrNoSubscriber = errors.New("主題沒有訂閱者")
+	ErrQueueFull    = errors.New("訊息佇列已滿")
+)
+
+// TryPublish 發布「不能弄丟」的訊息：送不出去就回傳 error，而不是默默丟棄
+//
+// 跟 Publish 的差別：
+//   - Publish 適合「丟了也沒關係」的通知（例如剩餘票數廣播，下一則就會更新）
+//   - TryPublish 適合「一定要有人處理」的工作（例如待付款訂單），呼叫端拿到 error 後
+//     可以回絕請求並補償（Saga），而不是讓訂單卡在 pending
+//
+// 有多個訂閱者時，只要有一個佇列已滿就回傳 ErrQueueFull（其他訂閱者可能已經收到）
+func (b *Broker) TryPublish(topic string, payload any) error {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+
+	if b.closed {
+		return ErrBrokerClosed
+	}
+	subs := b.subscribers[topic]
+	if len(subs) == 0 {
+		return ErrNoSubscriber
+	}
+
+	msg := Message{Topic: topic, Payload: payload, CreatedAt: time.Now()}
+	for _, ch := range subs {
+		select {
+		case ch <- msg:
+		default:
+			return ErrQueueFull
+		}
+	}
+	return nil
 }
 
 // Close 關閉所有訂閱 channel（可安全重複呼叫）

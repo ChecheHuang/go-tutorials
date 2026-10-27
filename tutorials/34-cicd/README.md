@@ -128,7 +128,7 @@ on:                               # 什麼時候觸發這個 Workflow
 
 # ===== 第二段：環境變數 =====
 env:
-  GO_VERSION: "1.23"              # 統一管理 Go 版本
+  GO_VERSION: "1.26"              # 統一管理 Go 版本
   REGISTRY: ghcr.io               # GitHub Container Registry
   IMAGE_NAME: ${{ github.repository }}  # 例如 user/blog-api
 
@@ -248,7 +248,7 @@ CI/CD 中建構 Docker Image 時，多階段建構能大幅縮小映像大小：
 
 ```dockerfile
 # ===== 階段一：建構 =====
-FROM golang:1.23-alpine AS builder
+FROM golang:1.26-alpine AS builder
 
 WORKDIR /app
 
@@ -279,7 +279,7 @@ ENTRYPOINT ["/server"]
 
 | 建構方式 | 映像大小 | 安全性 |
 |---------|---------|--------|
-| `golang:1.23` 直接執行 | ~1.2 GB | 差（包含編譯器、shell 等） |
+| `golang:1.26` 直接執行 | ~1.2 GB | 差（包含編譯器、shell 等） |
 | `alpine` 執行 | ~30 MB | 中（有基本 shell） |
 | `scratch`（空映像）| ~15 MB | 佳（只有你的程式） |
 
@@ -402,7 +402,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
+          go-version: "1.26"
           cache: true
       - run: go vet ./...
       - uses: golangci/golangci-lint-action@v4
@@ -430,7 +430,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
+          go-version: "1.26"
           cache: true
       - name: Run migrations
         run: go run ./cmd/migrate up
@@ -518,7 +518,7 @@ gh run download <run-id>
 
 | 概念 | Node / TypeScript 專案 | Go 專案 |
 |------|-----------|-----|
-| 安裝語言 | `actions/setup-node@v4`（`node-version: 20`、`cache: npm`） | `actions/setup-go@v5`（`go-version: "1.23"`、`cache: true`） |
+| 安裝語言 | `actions/setup-node@v4`（`node-version: 20`、`cache: npm`） | `actions/setup-go@v5`（`go-version: "1.26"`、`cache: true`） |
 | 安裝依賴 | `npm ci`（依 `package-lock.json`） | `go mod download`（依 `go.sum`；`go build` / `go test` 也會自動下載） |
 | 型別檢查 | `tsc --noEmit`（獨立一步） | **編譯就是型別檢查**：`go build ./...`、`go vet ./...` |
 | 格式 | `prettier --check .`（規則可自訂） | `gofmt -l .` 輸出必須為空（官方唯一格式，沒得選） |
@@ -557,7 +557,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
+          go-version: "1.26"
           cache: true
       - run: test -z "$(gofmt -l .)"   # 格式（有任何未格式化的檔案就失敗）
       - run: go vet ./...              # 編譯 + 靜態分析（同時就是型別檢查）

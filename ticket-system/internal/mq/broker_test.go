@@ -176,3 +176,20 @@ func TestBroker_MessageHasTimestamp(t *testing.T) {
 	assert.True(t, msg.CreatedAt.After(before) || msg.CreatedAt.Equal(before))
 	assert.True(t, msg.CreatedAt.Before(after) || msg.CreatedAt.Equal(after))
 }
+
+func TestBroker_TryPublish(t *testing.T) {
+	b := NewBroker(1)
+	defer b.Close()
+
+	assert.ErrorIs(t, b.TryPublish("orders", "x"), ErrNoSubscriber, "沒人訂閱時不能假裝送出")
+
+	ch := b.Subscribe("orders")
+	require.NoError(t, b.TryPublish("orders", "order-1"))
+	assert.ErrorIs(t, b.TryPublish("orders", "order-2"), ErrQueueFull, "佇列滿了要回報，不能默默丟棄")
+
+	<-ch
+	assert.NoError(t, b.TryPublish("orders", "order-3"), "騰出空位後可以再送")
+
+	b.Close()
+	assert.ErrorIs(t, b.TryPublish("orders", "order-4"), ErrBrokerClosed)
+}

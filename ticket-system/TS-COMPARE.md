@@ -17,7 +17,7 @@
 | 依賴注入 | NestJS DI / InversifyJS / tsyringe：**執行期**容器 + 裝飾器 metadata | **Wire**：`wire.go` 宣告 → **產生** `wire_gen.go`（普通 Go 程式碼），執行期沒有容器 |
 | 防超賣 | ioredis `defineCommand` / `eval` 跑 Lua；或 Redlock 先拿分散式鎖再讀寫 | go-redis `redis.NewScript` 跑 Lua（`pkg/stockstore/redis.go`），**不用鎖**：檢查＋扣減在 Redis 內一次完成 |
 | 記憶體版庫存 | 單一 process 內 `let stock = 100; stock -= n` 就是安全的（單執行緒） | `atomic.Int64` + CAS 迴圈（`pkg/stockstore/memory.go`），因為多 goroutine 會同時改 |
-| Message Queue | 同 process：`EventEmitter`；跨 process：**BullMQ**（Redis）、**kafkajs**、amqplib | `internal/mq/broker.go`：channel 實作的 pub/sub，buffer 滿就丟、process 掛了就沒 |
+| Message Queue | 同 process：`EventEmitter`；跨 process：**BullMQ**（Redis）、**kafkajs**、amqplib | `internal/mq/broker.go`：channel 實作的 pub/sub。待付款訂單用 `TryPublish`，佇列滿了回錯誤、Saga 補償並回 503；通知類訊息用 `Publish`，滿了就丟；process 掛了就沒 |
 | Worker | BullMQ `new Worker(queue, fn, { concurrency })` | `PaymentWorker.Start` 開 N 個 goroutine `for { select { ... } }` |
 | 熔斷器 | **opossum** `new CircuitBreaker(fn, opts).fire()` | **gobreaker v2** `breaker.Execute(func() (T, error))`，泛型版 |
 | gRPC | **@grpc/grpc-js** + `@grpc/proto-loader` 讀 `.proto` | grpc-go；本專案**手寫** `ServiceDesc` + JSON codec 代替 protoc 產生的程式碼 |
@@ -124,6 +124,6 @@ app.Broker.Close()        // 4. 最後才關 channel，避免 send on closed cha
 **心智轉換**：
 
 - **「併發」在 Go 是真的平行**。Node 的 `concurrency: 3` 是同一條 event loop 上交錯跑；Go 的 3 個 goroutine 可能同時在 3 顆核心上執行。所以 Node 裡隨手用的 `Map`、`let count`，到 Go 都要換成 `sync.Map`、`sync.Mutex`、`atomic`——並且養成跑 `go test -race` 的習慣。
-- **這裡的 MQ 不是 BullMQ**。BullMQ / Kafka 把訊息存在外部、有 ack 與重試；本專案的 broker 是 process 內的 channel，buffer 滿就丟、重啟就沒。重啟後佇列裡沒處理的訂單，由 WAL 恢復流程取消、歸還庫存。換成真的 MQ（at-least-once）後會出現重複投遞，Worker 裡的 `TryMark` 冪等檢查就是為此準備的。
+- **這裡的 MQ 不是 BullMQ**。BullMQ / Kafka 把訊息存在外部、有 ack 與重試；本專案的 broker 是 process 內的 channel，重啟就沒；佇列滿時待付款訂單會在入口被回絕（503），不會收下再弄丟。重啟後佇列裡沒處理的訂單，由 WAL 恢復流程取消、歸還庫存。換成真的 MQ（at-least-once）後會出現重複投遞，Worker 裡的 `TryMark` 冪等檢查就是為此準備的。
 - **防超賣靠的是原子操作，不是鎖**。TS 開發者遇到搶購常直覺想到 Redlock；本專案用一段 Lua script 讓「檢查＋扣減」在 Redis 內原子完成，不需要拿鎖、也沒有鎖過期的問題。
 - **取消與生命週期是顯式的**。`context.Context` 就像到處傳的 `AbortSignal`，`sync.WaitGroup` 就像你自己維護的 `Promise.all`；Go 不會替你追蹤背景 goroutine，關閉順序（停收 → 取消 → 等待 → 關 channel）要自己寫對。

@@ -163,8 +163,9 @@ func (u *TicketUsecase) GrabTicket(ctx context.Context, cmd domain.OrderCommand)
 	)
 	tx.AddStep("送進付款佇列",
 		func(ctx context.Context) error {
-			u.broker.Publish("order.created", order)
-			return nil
+			// 待付款訂單不能弄丟：佇列滿了就回傳錯誤，讓 Saga 補償（取消訂單、歸還庫存），
+			// 使用者拿到 503 可以稍後再試，而不是訂單默默卡在 pending（第 51 課 load shedding）
+			return u.broker.TryPublish("order.created", order)
 		},
 		nil, // 最後一步，不會有「後面的步驟失敗」需要撤回它
 	)
@@ -175,6 +176,10 @@ func (u *TicketUsecase) GrabTicket(ctx context.Context, cmd domain.OrderCommand)
 		if errors.Is(err, apperror.ErrSoldOut) {
 			slog.Info("庫存不足", "event_id", cmd.EventID)
 			return nil, apperror.Wrap(apperror.ErrSoldOut, "活動 %s 已售罄", event.Name)
+		}
+		if errors.Is(err, mq.ErrQueueFull) {
+			slog.Warn("付款佇列已滿，回絕搶票", "event_id", cmd.EventID)
+			return nil, apperror.Wrap(apperror.ErrUnavailable, "系統忙碌中，請稍後再試")
 		}
 		span.RecordError(err)
 		return nil, apperror.Wrap(apperror.ErrInternal, "搶票失敗，已自動復原")

@@ -42,10 +42,9 @@ func (s *paymentServer) ProcessPayment(ctx context.Context, req *PaymentRequest)
 	// 模擬隨機失敗
 	if rand.Float64() < s.failRate {
 		slog.Warn("[gRPC 支付服務] 支付失敗", "order_id", req.OrderID)
-		return &PaymentResponse{
-			Success: false,
-			Message: "支付閘道暫時不可用",
-		}, nil
+		// 「閘道暫時不可用」是基礎設施故障，用 gRPC 錯誤回傳，熔斷器才會把它算成失敗；
+		// Success:false 留給「卡片被拒」這類業務上的拒絕（服務本身是健康的）
+		return nil, status.Error(codes.Unavailable, "支付閘道暫時不可用")
 	}
 
 	txID := fmt.Sprintf("TX-%d-%d", req.OrderID, time.Now().UnixNano())

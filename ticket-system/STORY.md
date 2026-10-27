@@ -78,9 +78,9 @@
 
 輸送帶的另一頭，坐著三位收銀員：**大寶、二寶、小寶**。他們三個**同時**在工作，誰的手空了，就從輸送帶上拿下一張小卡來處理。
 
-輸送帶上最多只能放 1000 張小卡。萬一真的塞滿了，新的小卡會**掉到地上**（店裡會記一筆「有小卡掉了」）。而且這條輸送帶是**店裡自己的**，如果整間店突然停電，輸送帶上的小卡就全部不見了。所以真正的大型售票網站，會換成一條**有備份的工業輸送帶**。
+輸送帶上最多只能放 1000 張小卡。萬一真的塞滿了，售票員**不會硬把小卡塞上去**，而是把剛扣的票放回計票板、把小卡塗成灰色，跟客人說：「現在太多人了，請等一下再來。」這樣就不會有小卡掉到地上、沒人處理。而且這條輸送帶是**店裡自己的**，如果整間店突然停電，輸送帶上的小卡就全部不見了。所以真正的大型售票網站，會換成一條**有備份的工業輸送帶**。
 
-> 這就是 **Message Queue + Worker Pool**：輸送帶是 `internal/mq/broker.go`（用 Go channel 做的 in-memory MQ，buffer 1000，滿了就丟棄）。售票員 `Publish("order.created", order)`，三位收銀員是 `internal/worker/payment_worker.go` 開的 **3 個 goroutine**，一起 `Subscribe("order.created")` 搶著消費。正式環境要換成 Kafka / RabbitMQ / Redis Streams。
+> 這就是 **Message Queue + Worker Pool**：輸送帶是 `internal/mq/broker.go`（用 Go channel 做的 in-memory MQ，buffer 1000）。售票員用 `TryPublish("order.created", order)` 放小卡，佇列滿了會回傳 `ErrQueueFull`，Saga 補償後回給客人 **503**；剩餘票數這種丟了也沒關係的通知才用會直接丟棄的 `Publish`，三位收銀員是 `internal/worker/payment_worker.go` 開的 **3 個 goroutine**，一起 `Subscribe("order.created")` 搶著消費。正式環境要換成 Kafka / RabbitMQ / Redis Streams。
 
 ---
 

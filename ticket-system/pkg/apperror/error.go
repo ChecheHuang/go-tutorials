@@ -15,6 +15,7 @@ var (
 	ErrBadRequest   = errors.New("請求參數錯誤")
 	ErrSoldOut      = errors.New("已售罄")
 	ErrPayment      = errors.New("支付失敗")
+	ErrUnavailable  = errors.New("服務暫時無法處理")
 )
 
 func Wrap(sentinel error, format string, args ...any) error {
@@ -38,6 +39,8 @@ func HTTPStatus(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, ErrPayment):
 		return http.StatusPaymentRequired
+	case errors.Is(err, ErrUnavailable):
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}

@@ -1,6 +1,6 @@
 # === 階段 1：建置階段 ===
 # 使用 Go 官方映像進行編譯
-FROM golang:1.23-alpine AS builder
+FROM golang:1.26-alpine AS builder
 
 WORKDIR /app
 

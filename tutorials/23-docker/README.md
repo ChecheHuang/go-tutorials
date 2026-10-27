@@ -54,8 +54,8 @@ Container:  Image 的執行實例（可以有多個容器使用同一個 Image�
 
 ```dockerfile
 # === 階段 1：建置（Builder Stage）===
-FROM golang:1.23-alpine AS builder
-# 使用 Go 1.23 的 Alpine 版本作為基底映像
+FROM golang:1.26-alpine AS builder
+# 使用 Go 1.26 的 Alpine 版本作為基底映像（要跟 go.mod 的 go 版本一致）
 # Alpine 是超輕量的 Linux 發行版（~5MB）
 # AS builder 是給這個階段取名字
 
@@ -266,7 +266,7 @@ CMD ["node", "dist/server.js"]
 
 ```dockerfile
 # Go：多階段，最終映像只放一個執行檔
-FROM golang:1.23-alpine AS builder
+FROM golang:1.26-alpine AS builder
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
@@ -316,7 +316,7 @@ Dockerfile 的每一行指令都建立一個「層」，Docker 會快取這些�
 
 ## 練習
 
-1. **查看映像大小**：執行 `docker images`，比較 `golang:1.23-alpine`（建置用）和你建置的映像的大小差異
+1. **查看映像大小**：執行 `docker images`，比較 `golang:1.26-alpine`（建置用）和你建置的映像的大小差異
 2. **修改埠號**：把 `docker-compose.yml` 的 `SERVER_PORT` 改為 `3000`，並更新 `ports` 映射為 `"3000:3000"`
 3. **進入容器**：用 `docker exec -it blog-api sh` 進入容器，用 `ls /app` 查看裡面有什麼
 4. **測試持久化**：用 docker-compose 啟動後，新增一篇文章，然後 `docker-compose down` 再 `docker-compose up -d`，確認文章還在（因為有 Volume）

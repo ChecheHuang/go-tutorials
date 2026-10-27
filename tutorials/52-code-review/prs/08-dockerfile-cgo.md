@@ -16,7 +16,7 @@
 ```diff
  # === 階段 1：建置階段 ===
  # 使用 Go 官方映像進行編譯
- FROM golang:1.23-alpine AS builder
+ FROM golang:1.26-alpine AS builder
  
 +# 安裝 CGO 所需的 C 編譯器（SQLite 需要）
 +RUN apk add --no-cache gcc musl-dev
@@ -109,8 +109,6 @@ RUN apk add --no-cache ca-certificates
 > 驗證方式：`CGO_ENABLED=0 go build -o /dev/null ./cmd/server` 可以編過；`go list -deps ./cmd/server | grep -i sqlite` 只會看到 `modernc.org/sqlite`、`glebarez/*`。
 >
 > 開 CGO 的代價是：builder 多裝 gcc、runtime 多裝 sqlite-libs、binary 改成動態連結 musl（之後想換 distroless/static 會跑不起來），而且「編譯為靜態二進位檔」那行註解就不對了。如果你同意，建議改成明確寫 `CGO_ENABLED=0`，我可以幫忙在註解補上原因。
->
-> **[question，另開 issue]** 順手發現：builder 是 `golang:1.23-alpine`，但 `go.mod` 寫的是 `go 1.26.1`。官方 golang 映像預設 `GOTOOLCHAIN=local`，照理 `go mod download` 會因為版本不足而失敗——你那邊 `docker build` 成功是用哪個 base image？如果是本機有快取或改過，我們可能需要一起把 builder 升到 1.26。
 
 ### 嚴重度
 

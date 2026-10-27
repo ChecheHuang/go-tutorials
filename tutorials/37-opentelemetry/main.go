@@ -70,7 +70,7 @@ func initTracer() (func(context.Context) error, error) {
 	res, err := resource.Merge(
 		resource.Default(),
 		resource.NewSchemaless(
-			semconv.ServiceName("tutorial-35-otel"), // 服務名稱
+			semconv.ServiceName("tutorial-37-otel"), // 服務名稱
 			semconv.ServiceVersion("1.0.0"),         // 版本
 			attribute.String("environment", "development"),
 		),

@@ -6,7 +6,7 @@
 # 結果：最終映像從 ~1GB → ~20MB
 
 # ──── 階段 1：建構 ────
-FROM golang:1.23-alpine AS builder
+FROM golang:1.26-alpine AS builder
 
 # 安裝建構依賴
 RUN apk add --no-cache git ca-certificates tzdata

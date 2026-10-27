@@ -1302,7 +1302,7 @@ Swagger UI 提供互動式介面，可以直接在瀏覽器中測試 API。
 
 ```dockerfile
 # === 階段 1：建置 ===
-FROM golang:1.23-alpine AS builder
+FROM golang:1.26-alpine AS builder
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download                      # 先下載依賴（利用 Docker 快取）

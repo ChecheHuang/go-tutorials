@@ -28,6 +28,8 @@ import (
 
 type testEnv struct {
 	uc      *TicketUsecase
+	broker  *mq.Broker
+	queue   <-chan mq.Message // order.created 的佇列（測試裡沒有 worker 消費）
 	db      *gorm.DB
 	stock   domain.StockStore
 	walPath string
@@ -67,8 +69,10 @@ func (e *testEnv) newUsecase(t *testing.T) *TicketUsecase {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	broker := mq.NewBroker(1000)
+	broker := mq.NewBroker(e.bufferSize())
+	e.queue = broker.Subscribe("order.created")
 	t.Cleanup(broker.Close)
+	e.broker = broker
 
 	return NewTicketUsecase(
 		e.stock,
@@ -80,6 +84,16 @@ func (e *testEnv) newUsecase(t *testing.T) *TicketUsecase {
 		idempotency.NewStore(ctx, time.Minute),
 		noop.NewTracerProvider().Tracer("test"),
 	)
+}
+
+// queueSize 為 0 時用預設 1000；測試「佇列已滿」時設成很小的值
+var queueSize = 0
+
+func (e *testEnv) bufferSize() int {
+	if queueSize > 0 {
+		return queueSize
+	}
+	return 1000
 }
 
 func (e *testEnv) remaining(t *testing.T) int {
@@ -210,4 +224,27 @@ func TestRecoverFromWAL_CancelsUnfinishedOrders(t *testing.T) {
 	env.uc = restarted
 	_, err = env.grab("erin", 1)
 	assert.ErrorIs(t, err, apperror.ErrConflict)
+}
+
+func TestGrabTicket_QueueFull_Returns503AndCompensates(t *testing.T) {
+	queueSize = 1
+	t.Cleanup(func() { queueSize = 0 })
+	env := newTestEnv(t, 10)
+
+	_, err := env.grab("gina", 1) // 佔滿唯一的佇列位置
+	require.NoError(t, err)
+
+	_, err = env.grab("hank", 2)
+	assert.ErrorIs(t, err, apperror.ErrUnavailable)
+	assert.Equal(t, 9, env.remaining(t), "佇列滿了，hank 的 2 張要補償回來")
+
+	var cancelled int64
+	env.db.Model(&domain.Order{}).Where("user_id = ? AND status = ?", "hank", domain.OrderCancelled).Count(&cancelled)
+	assert.Equal(t, int64(1), cancelled, "建好的訂單要被 Saga 取消")
+
+	// 佔位也要釋放：佇列騰出空位後，hank 可以重搶
+	<-env.queue
+	_, err = env.grab("hank", 2)
+	assert.NoError(t, err)
+	assert.Equal(t, 7, env.remaining(t))
 }

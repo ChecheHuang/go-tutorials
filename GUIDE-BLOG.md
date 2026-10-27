@@ -712,7 +712,7 @@ func Metrics() gin.HandlerFunc {
 ```dockerfile
 # 多階段建置（Multi-stage Build）
 # 階段 1：編譯（使用完整的 Go 映像）
-FROM golang:1.23-alpine AS builder
+FROM golang:1.26-alpine AS builder
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download                   # 利用 Docker 快取層
