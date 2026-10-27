@@ -97,6 +97,9 @@ type Todo struct { // 定義一個名為 Todo 的結構體（struct）
 	CreatedAt time.Time // CreatedAt 欄位：建立時間，使用 time.Time 型別
 }
 
+// TS: interface Todo { id: number; title: string; completed: boolean; userId: number; createdAt: Date }
+//     差別：TS 常用 interface 描述資料形狀；Go 的資料形狀用 struct，interface 只拿來描述「能做什麼」
+
 // TodoRepository 定義「我需要什麼資料操作能力」
 // ★★★ 關鍵概念：這是「介面」（Interface），不是「實作」 ★★★
 //
@@ -109,6 +112,8 @@ type Todo struct { // 定義一個名為 Todo 的結構體（struct）
 //
 // 這就是「依賴反轉」— 不是高層去依賴低層的具體實作，
 // 而是高層定義介面，低層來滿足這個介面
+// TS: interface TodoRepository { create(todo: Todo): Promise<void>; findById(id: number): Promise<Todo | null>; ... }
+// 差別：Go 沒有 Promise / async，方法直接同步回傳 (結果, error)；「找不到」通常回傳 error 而不是 null
 type TodoRepository interface { // 定義 TodoRepository 介面
 	Create(todo *Todo) error                 // 建立一筆待辦事項，失敗回傳 error
 	FindByID(id int) (*Todo, error)          // 根據 ID 查找，回傳指標和可能的錯誤
@@ -154,6 +159,8 @@ type TodoUsecase interface { // 定義 Usecase 的介面
 // todoUsecase 是 TodoUsecase 介面的「具體實作」
 // 注意：名稱小寫開頭（todoUsecase），表示這是私有的，外部套件看不到
 // 外部只能透過 TodoUsecase 介面來使用它
+// TS: @Injectable() export class TodoService { constructor(@Inject(TODO_REPO) private readonly repo: TodoRepository) {} }
+// 差別：Go 沒有裝飾器和 DI 容器；依賴就是 struct 欄位，小寫型別名稱 = 不 export 的 class
 type todoUsecase struct { // 定義 Usecase 的結構體
 	repo TodoRepository // ★ 依賴的是「介面」，不是具體實作
 	// 這就像廚師說「我需要一台冰箱」，而不是「我需要一台 LG 冰箱」
@@ -175,6 +182,8 @@ type todoUsecase struct { // 定義 Usecase 的結構體
 //
 // 回傳的是 TodoUsecase「介面」型別，而不是 *todoUsecase
 // → 外部只能用介面定義的方法，看不到內部實作細節
+// TS: export const createTodoService = (repo: TodoRepository): TodoUsecase => new TodoService(repo)
+// 差別：Go 沒有 constructor 關鍵字，慣例是寫一個 NewXxx 函式當建構函式
 func NewTodoUsecase(repo TodoRepository) TodoUsecase { // 接收介面，回傳介面
 	return &todoUsecase{repo: repo} // 把注入的 repo 儲存在結構體中
 }
@@ -188,6 +197,7 @@ func (u *todoUsecase) CreateTodo(userID int, title string) (*Todo, error) {
 	// 規則 1：標題不能為空（就像廚師說「沒有食材我無法料理」）
 	title = strings.TrimSpace(title) // 去除字串前後的空白字元
 	if title == "" {                 // 如果去除空白後是空字串
+		// TS: throw new BadRequestException("標題不能為空")。Go 不丟例外，也不碰 HTTP 狀態碼，交給 Handler 決定
 		return nil, errors.New("標題不能為空") // 回傳 nil 和錯誤訊息
 	}
 
@@ -210,6 +220,7 @@ func (u *todoUsecase) CreateTodo(userID int, title string) (*Todo, error) {
 		return nil, fmt.Errorf("建立失敗: %w", err) // 用 %w 包裝原始錯誤
 	}
 
+	// TS: return todo（成功）/ throw（失敗）。Go 一律回傳 (值, error) 兩個東西，呼叫端用 if err != nil 檢查
 	return todo, nil // 成功：回傳建立好的 Todo，錯誤為 nil
 }
 
@@ -300,6 +311,8 @@ type memoryTodoRepository struct { // 定義記憶體版的 Repository 結構體
 // NewMemoryTodoRepository 建立記憶體版的 Repository
 // 回傳的是 TodoRepository「介面」型別，不是 *memoryTodoRepository
 // → 外部不需要知道具體是用記憶體實作的
+// TS: class MemoryTodoRepository implements TodoRepository { private todos = new Map<number, Todo>() }
+// 差別：Go 不寫 implements，方法簽名對了就自動滿足介面（回傳型別寫 TodoRepository 時編譯器會幫你檢查）
 func NewMemoryTodoRepository() TodoRepository { // 回傳介面型別
 	return &memoryTodoRepository{ // 建立並回傳結構體的指標
 		todos:  make(map[int]*Todo), // 初始化一個空的 map
@@ -377,6 +390,8 @@ func (r *memoryTodoRepository) Delete(id int) error {
 
 // CLIHandler 用命令列介面模擬 HTTP Handler
 // 在真實專案中，這會是 Gin 的 HTTP Handler
+// TS: @Controller("todos") export class TodoController { constructor(private readonly todoService: TodoService) {} }
+// 差別：Go 的 Handler 只是普通 struct，路由要另外手動註冊，不靠 @Get() / @Post() 裝飾器
 type CLIHandler struct { // 定義 CLI Handler 結構體
 	usecase TodoUsecase // ★ 依賴的是 Usecase「介面」，不是具體實作
 	// 服務生只需要知道「廚師會做菜」，不需要知道廚師是誰
@@ -487,6 +502,8 @@ func main() { // Go 程式的進入點，程式從這裡開始執行
 	// 🧊 老闆買冰箱：這裡選用「記憶體牌冰箱」
 	// 如果想換成「SQLite 牌冰箱」，只要改這一行
 	// 後面的 Usecase 和 Handler 完全不需要改動！
+	// TS: @Module({ providers: [TodoService, { provide: TODO_REPO, useClass: MemoryTodoRepository }] })
+	//     差別：Nest 的 DI 容器在執行期自動解析依賴；Go 在這裡一行一行手動組裝，編譯期就檢查型別
 	repo := NewMemoryTodoRepository() // 建立記憶體版的 Repository
 
 	// 第 2 步：建立中間層 — Usecase（業務邏輯）

@@ -51,6 +51,9 @@ import (
 //   - 方便傳遞給需要設定的元件（依賴注入）
 
 // Config 應用程式的所有設定
+// TS: type Config = z.infer<typeof ConfigSchema> 或 interface Config { app: AppConfig; ... }。
+//
+//	差別：Go 的 struct 型別在執行期也存在，viper 會依欄位型別自動轉換（例如 "30s" → time.Duration）
 type Config struct {
 	App      AppConfig      // 應用程式基本設定
 	Database DatabaseConfig // 資料庫設定
@@ -102,6 +105,8 @@ func LoadConfig() (*Config, error) {
 	v := viper.New() // 建立新的 viper 實例（比用全域 viper 更好測試）
 
 	// ──── 設定預設值（最低優先）────
+	// TS: 像 convict 的 schema default，或 zod 的 .default(8080)。
+	// 差別：viper 的 key 是字串 "app.port"，打錯字不會有編譯錯誤，要到 Unmarshal 後才看得出少了值
 	// 這些值是「萬一什麼都沒設定時」的 fallback
 	v.SetDefault("app.name", "go-tutorials")
 	v.SetDefault("app.port", 8080)
@@ -129,6 +134,7 @@ func LoadConfig() (*Config, error) {
 	v.AddConfigPath("./config")   // 從 config/ 子目錄找
 	v.AddConfigPath("$HOME/.app") // 從 Home 目錄找
 
+	// TS: 類似 node-config 讀 config/default.yaml。差別：Go 用「判斷錯誤型別」區分「找不到檔案」和「格式錯」，不是 try/catch
 	if err := v.ReadInConfig(); err != nil { // 嘗試讀取設定檔
 		if _, ok := err.(viper.ConfigFileNotFoundError); !ok { // 如果不是「找不到檔案」的錯誤
 			return nil, fmt.Errorf("讀取設定檔失敗: %w", err) // 真正的錯誤（格式錯誤等）
@@ -143,6 +149,7 @@ func LoadConfig() (*Config, error) {
 	// 環境變數名稱規則：前綴_欄位_子欄位（全大寫、用底線分隔）
 	// 例如：APP_PORT=9090 對應 app.port
 	//       DATABASE_DSN=postgres://... 對應 database.dsn
+	// TS: 相當於最後再用 process.env 蓋過去：{ ...fileConfig, port: Number(process.env.APP_APP_PORT ?? fileConfig.port) }
 	v.SetEnvPrefix("APP") // 環境變數前綴（避免和系統變數衝突）
 	v.AutomaticEnv()      // 自動讀取所有符合前綴的環境變數
 
@@ -152,6 +159,7 @@ func LoadConfig() (*Config, error) {
 
 	// ──── 解析到 Config struct ────
 	var config Config
+	// TS: 像 ConfigSchema.parse(raw)，但只做「轉型」不做「驗證」——Port 範圍、必填欄位要另外檢查
 	if err := v.Unmarshal(&config); err != nil { // 把 viper 的值解析到 struct
 		return nil, fmt.Errorf("解析設定失敗: %w", err)
 	}
@@ -168,6 +176,7 @@ func LoadConfig() (*Config, error) {
 
 // getEnvOrDefault 讀取環境變數，如果不存在則回傳預設值
 func getEnvOrDefault(key, defaultValue string) string {
+	// TS: process.env[key] ?? defaultValue。差別：Go 沒設定時回傳 "" 而不是 undefined，所以要比對空字串
 	if value := os.Getenv(key); value != "" { // 如果環境變數有設定
 		return value // 回傳環境變數的值
 	}
@@ -182,6 +191,7 @@ func LoadConfigSimple() *Config {
 			Port: func() int { // 讀取 APP_PORT（需要轉型）
 				port := 8080
 				if p := os.Getenv("APP_PORT"); p != "" {
+					// TS: Number(process.env.APP_PORT)。環境變數兩邊都只有字串，轉型都要自己來
 					fmt.Sscanf(p, "%d", &port) // 字串轉整數
 				}
 				return port
@@ -210,9 +220,10 @@ func LoadConfigSimple() *Config {
 // ==========================================================================
 
 func demonstrateSimpleConfig() { // 示範簡單版 Config
-	fmt.Println("=== 1. 輕量版 Config（只用 os.Getenv）===\n")
+	fmt.Print("=== 1. 輕量版 Config（只用 os.Getenv）===\n\n")
 
 	// 模擬設定環境變數（正式環境是在 Docker/K8s 設定的）
+	// TS: process.env.APP_PORT = "9090"（Node 會把值轉成字串）；Go 的 os.Setenv 只收 string
 	os.Setenv("APP_PORT", "9090")                       // 覆蓋埠號
 	os.Setenv("DB_DSN", "postgres://user:pass@db/prod") // 正式環境 DB
 	os.Setenv("LOG_LEVEL", "warn")                      // 正式環境只看 WARN 以上
@@ -233,7 +244,7 @@ func demonstrateSimpleConfig() { // 示範簡單版 Config
 }
 
 func demonstrateViperConfig() { // 示範 viper 版 Config
-	fmt.Println("\n=== 2. viper Config（支援 YAML + 環境變數）===\n")
+	fmt.Print("\n=== 2. viper Config（支援 YAML + 環境變數）===\n\n")
 
 	// 模擬正式環境的環境變數（通常由 Docker/K8s 設定）
 	os.Setenv("APP_APP_PORT", "443")    // viper 前綴是 APP，所以 app.port → APP_APP_PORT
@@ -261,7 +272,7 @@ func demonstrateViperConfig() { // 示範 viper 版 Config
 }
 
 func demonstrateConfigInProject() { // 示範在實際專案中的使用
-	fmt.Println("\n=== 3. 在專案中如何使用 Config ===\n")
+	fmt.Print("\n=== 3. 在專案中如何使用 Config ===\n\n")
 
 	// 讀取設定
 	config := LoadConfigSimple()
@@ -290,7 +301,7 @@ func demonstrateConfigInProject() { // 示範在實際專案中的使用
 }
 
 func demonstrateSecurityBestPractices() { // 示範安全最佳實踐
-	fmt.Println("\n=== 4. Config 安全最佳實踐 ===\n")
+	fmt.Print("\n=== 4. Config 安全最佳實踐 ===\n\n")
 
 	fmt.Println("✅ 正確做法：")
 	fmt.Println()

@@ -2,6 +2,8 @@
 
 > **一句話總結**：「我覺得很快」不算數——用數據證明你的程式碼夠快。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -535,6 +537,62 @@ go tool pprof cpu.prof
 3. **有效能問題時，先 Benchmark 找瓶頸**
 4. **只優化瓶頸，不要優化「感覺慢」的地方**
 5. **優化後再 Benchmark，確認真的變快了**
+
+## 對照 TypeScript
+
+| 概念 | TypeScript / Node | Go |
+|------|-----------|-----|
+| 微基準測試工具 | 第三方：`tinybench`、`mitata`、Vitest 的 `bench()`（實驗性） | 內建：`func BenchmarkXxx(b *testing.B)` + `go test -bench` |
+| 決定跑幾次 | 工具依 `time` / `iterations` 選項跑，會先 warmup 讓 JIT 熱起來 | 框架自動加大 `b.N` 直到結果穩定（Go 是 AOT 編譯，沒有 JIT 暖機問題） |
+| 排除準備時間 | 放到 `beforeAll` / 工具的 setup hook | `b.ResetTimer()`（或 `b.StopTimer` / `b.StartTimer`） |
+| 記憶體分配 | 沒有每次操作的分配數，要靠 `--inspect` heap snapshot 或 `process.memoryUsage()` 粗估 | `-benchmem` 直接給 `B/op`、`allocs/op` |
+| 比較兩次結果 | 自己看表格，或工具內建的比較 | `benchstat old.txt new.txt`（含統計顯著性） |
+| HTTP 壓力測試 | `autocannon`、`k6` | `wrk`、`vegeta`、`k6`（k6 兩邊通用，腳本本來就是 JS） |
+| CPU / 記憶體剖析 | `node --cpu-prof`、`clinic.js` | `-cpuprofile` / `-memprofile` + `go tool pprof` |
+
+```ts
+// TS + tinybench：比較兩種字串串接
+import { Bench } from "tinybench";
+
+const bench = new Bench({ time: 200 });
+bench
+  .add("+= 串接", () => {
+    let s = "";
+    for (let i = 0; i < 1000; i++) s += "a";
+  })
+  .add("array.join", () => {
+    const parts: string[] = [];
+    for (let i = 0; i < 1000; i++) parts.push("a");
+    parts.join("");
+  });
+
+await bench.run();
+console.table(bench.table()); // ops/sec、平均耗時……但沒有「每次分配幾次記憶體」
+```
+
+```go
+// Go：寫在 _test.go，go test -bench=. -benchmem 執行
+func BenchmarkConcatPlus(b *testing.B) {
+	for i := 0; i < b.N; i++ { // b.N 由框架決定
+		ConcatPlus(1000)
+	}
+}
+
+func BenchmarkConcatBuilder(b *testing.B) {
+	b.ReportAllocs() // 等同對這個 benchmark 開 -benchmem
+	for i := 0; i < b.N; i++ {
+		ConcatBuilder(1000)
+	}
+}
+// 輸出：BenchmarkConcatBuilder-8   ...   ns/op   B/op   allocs/op
+```
+
+**心智轉換**：
+
+- **TS 的優化直覺不一定能搬過來，反過來也一樣**。V8 對字串 `+=` 有特別優化（rope / cons string），所以在 JS 裡 `+=` 往往不慢；Go 的字串是不可變的連續記憶體，`s += "a"` 每次都整串複製，迴圈裡串接一定要用 `strings.Builder`。這正是「先量再優化」的理由。
+- **Go 的 benchmark 是測試工具鏈的一等公民**。不用選套件、不用設定，跟 `TestXxx` 放在同一個 `_test.go`，同一個 `go test` 指令就能跑，CI 也能直接存結果給 `benchstat` 比。
+- **記憶體分配是 Go 效能的第一線索**。Node 開發時很少去數「這行分配了幾次」；Go 的 `allocs/op` 直接告訴你 GC 壓力來源，很多優化（預分配、`sync.Pool`、避免 `[]byte`↔`string` 來回轉）都是在降這個數字。
+- **沒有 JIT 暖機，但仍然有雜訊**。Go 不需要像 JS 那樣先 warmup 讓 JIT 編譯熱路徑，不過 CPU 降頻、背景程式還是會影響結果，所以要 `-count=10` 搭配 `benchstat`。
 
 ## 常見問題 FAQ
 

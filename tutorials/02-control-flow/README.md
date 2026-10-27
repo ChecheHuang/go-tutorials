@@ -2,6 +2,8 @@
 
 > **一句話總結**：控制流程就是讓程式能「做判斷」和「重複做事」。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -216,6 +218,66 @@ if query.UserID > 0 {
 //   BadRequest  → 400
 //   NotFound    → 404
 ```
+
+## 對照 TypeScript
+
+| 概念 | TypeScript | Go |
+|------|-----------|-----|
+| if 條件 | `if (score >= 90) { ... }` | `if score >= 90 { ... }`（不用小括號，大括號必寫） |
+| if 內宣告變數 | 沒有，要先在外面 `const r = 10 % 3` | `if r := 10 % 3; r == 0 { ... }` |
+| 條件的型別 | 任何值都能放（truthy / falsy） | **只能是 `bool`**，`if count {}` 編譯失敗 |
+| 標準迴圈 | `for (let i = 0; i < 5; i++)` | `for i := 0; i < 5; i++` |
+| while | `while (n < 5) { ... }` | `for n < 5 { ... }` |
+| 無限迴圈 | `while (true) { ... }` | `for { ... }` |
+| 走訪陣列 | `for (const [i, v] of arr.entries())` | `for i, v := range arr` |
+| 走訪字串 | `for (const ch of str)`（拿到字元） | `for i, r := range str`（拿到位元組位置 + rune） |
+| 標籤跳出 | `outer: for (...) { break outer }` | `outer: for ... { break outer }`（一樣有） |
+| switch | 要寫 `break`，否則**穿透** | **自動 break**，要穿透才寫 `fallthrough` |
+| 一個 case 多個值 | `case "六": case "日":`（靠穿透） | `case "六", "日":` |
+| 條件式 switch | `switch (true) { case x > 0: ... }` | `switch { case x > 0: ... }` |
+
+```ts
+// TS：switch 忘了 break 就會穿透；條件可以是任何 truthy 值
+const day = "星期三";
+switch (day) {
+  case "星期六":
+  case "星期日":
+    console.log("假日");
+    break;               // 忘了寫就會掉進 default
+  default:
+    console.log("工作日");
+}
+
+let n = 0;
+while (n < 5) n++;
+for (const [i, ch] of [..."Go!"].entries()) console.log(i, ch);
+```
+
+```go
+// Go：case 自動 break；if/for 的條件一定要是 bool
+day := "星期三"
+switch day {
+case "星期六", "星期日":
+	fmt.Println("假日")
+default:
+	fmt.Println("工作日")
+}
+
+n := 0
+for n < 5 { // Go 的 while
+	n++
+}
+for i, ch := range "Go!" {
+	fmt.Println(i, string(ch))
+}
+```
+
+**心智轉換**：
+
+- **沒有 truthy / falsy**。TS 習慣寫 `if (name)`、`if (items.length)`，Go 一律要寫完整：`if name != ""`、`if len(items) > 0`。
+- **switch 的預設行為剛好相反**。TS 預設穿透、要自己 `break`；Go 預設停止、要穿透才寫 `fallthrough`。從 TS 搬過來的 `case "a": case "b":` 寫法，在 Go 要改成 `case "a", "b":`，否則 `"a"` 那個 case 什麼都不做就結束了。
+- **`range` 字串拿到的索引是位元組位置**。`for i, r := range "你好"` 的 `i` 會是 `0, 3`，不是 `0, 1`（中文字在 UTF-8 佔 3 個位元組）；TS 的 `for...of` 不會給你這種索引。
+- **`for...in` 和 `for...of` 的混淆不見了**。Go 只有一個 `range`，第一個值永遠是索引（或 map 的 key），第二個是值。
 
 ## 常見問題
 

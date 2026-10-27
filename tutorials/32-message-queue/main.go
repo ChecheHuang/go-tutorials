@@ -15,7 +15,7 @@
 //   （不需要安裝 Redis/Kafka，純 Go 實作）
 //   真實專案：Redis Streams、RabbitMQ、Kafka、NATS
 //
-// 執行方式：go run ./tutorials/33-message-queue
+// 執行方式：go run ./tutorials/32-message-queue
 // ==========================================================================
 
 package main
@@ -44,6 +44,7 @@ const (
 )
 
 // Message 訊息結構
+// TS: 像 BullMQ 的 Job（id、name、data、attemptsMade）或 amqplib 的 ConsumeMessage（properties.messageId + content）
 type Message struct {
 	ID         string      // 訊息唯一 ID
 	Type       MessageType // 訊息類型
@@ -61,6 +62,9 @@ func (m Message) String() string {
 // ==========================================================================
 
 // Queue 基於 channel 的簡單訊息佇列
+// TS: Node 程序內最接近的是 EventEmitter，但 emit() 會「同步」呼叫 listener、沒有緩衝。
+//
+//	差別：Go 有緩衝的 channel 是真正的 FIFO 佇列，有容量上限，可以做背壓。
 type Queue struct {
 	name  string
 	ch    chan Message
@@ -86,6 +90,8 @@ func NewQueue(name string, bufferSize int) *Queue {
 
 // Publish 發布訊息
 func (q *Queue) Publish(msg Message) error {
+	// TS: await queue.add("order.created", data)（BullMQ）或 ch.sendToQueue(name, buf)（amqplib）。
+	//     差別：這裡用 select/default，佇列滿了「立刻」回錯誤而不是等待（丟棄策略）
 	select {
 	case q.ch <- msg:
 		atomic.AddInt64(&q.stats.Published, 1)
@@ -109,6 +115,7 @@ func (q *Queue) Len() int { return len(q.ch) }
 // ==========================================================================
 
 // Handler 訊息處理函式
+// TS: type Processor = (job: Job) => Promise<void>；BullMQ 是 throw 代表失敗，這裡是回傳 error 代表失敗
 type Handler func(msg Message) error
 
 // Consumer 訊息消費者
@@ -126,6 +133,8 @@ func NewConsumer(name string, queue *Queue, handler Handler, maxRetry int) *Cons
 
 // Start 開始消費（在背景 goroutine 中執行）
 func (c *Consumer) Start(ctx context.Context) {
+	// TS: new Worker("orders", async (job) => {...})（BullMQ）或 ch.consume(q, async (msg) => {...})（amqplib）。
+	//     差別：Go 不是註冊 callback，而是開一個 goroutine 跑 for + select 迴圈；ctx 取消就退出（像 await worker.close()）
 	go func() {
 		fmt.Printf("  消費者 [%s] 啟動，監聽佇列 [%s]\n", c.name, c.queue.name)
 		for {
@@ -156,6 +165,7 @@ func (c *Consumer) process(msg Message) {
 			c.name, msg.RetryCount, c.maxRetry, err)
 
 		// 延遲重試（指數退避 Exponential Backoff）
+		// TS: BullMQ 直接設定 { attempts: 3, backoff: { type: "exponential", delay: 100 } }；這裡是自己手寫
 		delay := time.Duration(msg.RetryCount*100) * time.Millisecond
 		time.Sleep(delay)
 
@@ -166,6 +176,7 @@ func (c *Consumer) process(msg Message) {
 		}
 	} else {
 		// 超過重試上限，進入 Dead Letter Queue（死信佇列）
+		// TS: BullMQ 會把 job 移到 failed set；RabbitMQ 則是 ch.nack(msg, false, false) + x-dead-letter-exchange
 		atomic.AddInt64(&c.queue.stats.Failed, 1)
 		fmt.Printf("  💀 [%s] 已達最大重試次數，訊息進入 DLQ: %s\n", c.name, msg)
 	}
@@ -196,10 +207,11 @@ type EmailTask struct {
 
 // retryCount 用於示範重試（模擬第一次失敗）
 var retryCount = make(map[string]int)
-var retryMu sync.Mutex
+var retryMu sync.Mutex // TS: Node 單執行緒不需要鎖；Go 多個 consumer goroutine 會同時讀寫這個 map，所以要 Mutex
 
 // emailHandler 處理 Email 發送
 func emailHandler(msg Message) error {
+	// TS: const task = job.data as EmailTask（只是騙編譯器）。Go 的 .(EmailTask) 會在執行期真的檢查型別
 	task, ok := msg.Payload.(EmailTask)
 	if !ok {
 		return errors.New("無效的 Email 任務格式")
@@ -264,6 +276,7 @@ func demonstrateBasicQueue() {
 
 	emailConsumer.Start(ctx)
 	inventoryConsumer.Start(ctx)
+	// TS: 兩個 BullMQ Worker 綁同一個 queue 也是「搶」job（競爭消費）；要每人一份得用 RabbitMQ fanout exchange 或 Kafka 不同 consumer group
 	analyticsConsumer.Start(ctx) // Fan-out：同一個 orderQueue 有兩個消費者
 
 	time.Sleep(50 * time.Millisecond) // 等消費者啟動
@@ -355,7 +368,7 @@ func demonstrateLoadLeveling() {
 
 func main() {
 	fmt.Println("==========================================")
-	fmt.Println(" 第三十三課：Message Queue（訊息佇列）")
+	fmt.Println(" 第三十二課：Message Queue（訊息佇列）")
 	fmt.Println("==========================================")
 	fmt.Println()
 

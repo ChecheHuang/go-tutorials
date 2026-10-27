@@ -2,6 +2,8 @@
 
 > **一句話總結**：指標就是「房子的地址」—— 有了地址，你不用搬整棟房子，也能找到房子、修改裡面的東西。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -218,6 +220,73 @@ func (r *userRepository) Create(user *User) error {
     return r.db.Create(user).Error
 }
 ```
+
+## 對照 TypeScript
+
+TS 沒有指標語法，但「物件是參考、基本型別是值」這件事你其實天天在用。Go 只是把它**攤開來讓你自己選**。
+
+| 概念 | TypeScript | Go |
+|------|-----------|-----|
+| 數字、字串傳進函式 | 複製（改了不影響外面） | 複製（一樣） |
+| 物件傳進函式 | **共享參考**（改欄位外面看得到） | struct **預設複製**；要共享就傳 `*T` |
+| 取得「參考」 | 不用做什麼，物件本來就是 | `&x` |
+| 透過參考讀寫 | `obj.name = "x"` | `p.Name = "x"`（自動解引用）或 `*p = v` |
+| 讓函式改到外面的數字 | 做不到，只能包成 `{ value: 10 }` 物件或回傳新值 | 傳 `*int`：`double(&n)` |
+| 「沒有東西」 | `null` / `undefined` | `nil`（指標、切片、map、介面…的零值） |
+| 安全取值 | `user?.name`（optional chaining） | 沒有 `?.`，要自己 `if user != nil` |
+| 回傳「可能找不到」 | `User \| null` / `User \| undefined` | `*User`（`nil` 表示找不到） |
+| 陣列 push | `arr.push(x)`，原陣列就地變長 | `s = append(s, x)`，**一定要接回來** |
+| Map | `Map` / 物件，參考語意 | `map`，本身就含指標，參考語意 |
+
+```ts
+// TS：物件天生是參考，基本型別是值
+type User = { name: string; age: number };
+
+function birthday(u: User) { u.age++; }          // 改得到外面的
+function double(n: number) { n *= 2; }           // 改不到外面的
+
+const alice: User = { name: "Alice", age: 25 };
+birthday(alice);                                 // alice.age === 26
+
+function find(id: number): User | null { return id === 1 ? alice : null; }
+console.log(find(999)?.name);                    // undefined，不會爆
+
+const nums = [1, 2, 3];
+nums.push(4);                                    // 原地變長，不用接回傳值
+```
+
+```go
+// Go：預設全部複製，要共享就明確用指標
+type User struct {
+	Name string
+	Age  int
+}
+
+func birthday(u *User) { u.Age++ }   // 要寫 *User 才改得到
+func double(n *int) { *n *= 2 }      // TS 做不到的事：改外面的數字
+
+alice := User{Name: "Alice", Age: 25}
+birthday(&alice)                     // alice.Age == 26
+
+n := 10
+double(&n)                           // n == 20
+
+var u *User                          // nil
+// fmt.Println(u.Name)               // panic！Go 沒有 ?.
+if u != nil {
+	fmt.Println(u.Name)
+}
+
+nums := []int{1, 2, 3}
+nums = append(nums, 4)               // 不接回來，nums 不會變長
+```
+
+**心智轉換**：
+
+- **TS 物件「天生是指標」，Go 的 struct 不是**。把 TS 習慣直接搬過來寫 `func birthday(u User)`，改完會發現外面完全沒變——這是 Go 新手最常遇到的 bug。
+- **沒有 `?.` 也沒有 `??`**。對 `nil` 指標存取欄位會直接 panic，不會像 TS 那樣得到 `undefined`。每個可能為 `nil` 的指標都要自己檢查。
+- **`append` 不是 `push`**。`push` 會就地修改陣列；`append` 回傳一個新的切片 header，可能連底層陣列都換了。忘記 `s = append(s, x)` 是第二常見的 bug。
+- **Go 沒有指標運算**。Go 的指標不能 `p++` 往後移（那是 C 的事），你只能取址、解引用、比較是不是 `nil`，所以其實比想像中安全。
 
 ## 常見問題（FAQ）
 

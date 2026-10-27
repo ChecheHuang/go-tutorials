@@ -1,6 +1,8 @@
 package wal
 
 import (
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -11,7 +13,7 @@ import (
 func TestWAL_WriteAndCommit(t *testing.T) {
 	w := New()
 
-	entry := w.Write("deduct_stock", `{"event_id":1,"quantity":2}`)
+	entry, _ := w.Write("deduct_stock", `{"event_id":1,"quantity":2}`)
 	assert.Equal(t, uint64(1), entry.ID)
 	assert.Equal(t, StatusPending, entry.Status)
 	assert.Equal(t, "deduct_stock", entry.Operation)
@@ -25,7 +27,7 @@ func TestWAL_WriteAndCommit(t *testing.T) {
 func TestWAL_WriteAndFail(t *testing.T) {
 	w := New()
 
-	entry := w.Write("deduct_stock", `{"event_id":1}`)
+	entry, _ := w.Write("deduct_stock", `{"event_id":1}`)
 	require.NoError(t, w.Fail(entry.ID))
 
 	pending := w.Recover()
@@ -35,9 +37,9 @@ func TestWAL_WriteAndFail(t *testing.T) {
 func TestWAL_Recover_OnlyReturnsPending(t *testing.T) {
 	w := New()
 
-	e1 := w.Write("op1", "data1") // 會 commit
-	e2 := w.Write("op2", "data2") // 維持 pending
-	e3 := w.Write("op3", "data3") // 會 fail
+	e1, _ := w.Write("op1", "data1") // 會 commit
+	e2, _ := w.Write("op2", "data2") // 維持 pending
+	e3, _ := w.Write("op3", "data3") // 會 fail
 
 	w.Commit(e1.ID)
 	w.Fail(e3.ID)
@@ -62,9 +64,9 @@ func TestWAL_FailNonexistent_ReturnsError(t *testing.T) {
 func TestWAL_IDsAreIncremental(t *testing.T) {
 	w := New()
 
-	e1 := w.Write("op1", "")
-	e2 := w.Write("op2", "")
-	e3 := w.Write("op3", "")
+	e1, _ := w.Write("op1", "")
+	e2, _ := w.Write("op2", "")
+	e3, _ := w.Write("op3", "")
 
 	assert.Equal(t, uint64(1), e1.ID)
 	assert.Equal(t, uint64(2), e2.ID)
@@ -94,7 +96,7 @@ func TestWAL_ConcurrentWriteAndCommit(t *testing.T) {
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
-			entry := w.Write("op", "data")
+			entry, _ := w.Write("op", "data")
 			mu.Lock()
 			entries[n] = entry
 			mu.Unlock()
@@ -121,6 +123,61 @@ func TestWAL_ConcurrentWriteAndCommit(t *testing.T) {
 	// 沒有 pending 了（全部都被 commit 或 fail）
 	pending := w.Recover()
 	assert.Empty(t, pending)
+}
+
+func TestWAL_Open_SurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.wal")
+
+	// 第一次啟動：寫三筆，commit 一筆、fail 一筆、一筆停在 pending
+	w1, err := Open(path)
+	require.NoError(t, err)
+	e1, err := w1.Write("op1", "data1")
+	require.NoError(t, err)
+	e2, err := w1.Write("op2", "data2")
+	require.NoError(t, err)
+	e3, err := w1.Write("op3", "data3")
+	require.NoError(t, err)
+	require.NoError(t, w1.Commit(e1.ID))
+	require.NoError(t, w1.Fail(e3.ID))
+	require.NoError(t, w1.Close())
+
+	// 模擬崩潰後重啟：重新開檔，pending 的那筆還在
+	w2, err := Open(path)
+	require.NoError(t, err)
+	defer w2.Close()
+
+	assert.Equal(t, 3, w2.Len())
+	pending := w2.Recover()
+	require.Len(t, pending, 1)
+	assert.Equal(t, e2.ID, pending[0].ID)
+	assert.Equal(t, "data2", pending[0].Payload)
+
+	// 新記錄的 ID 接續在舊記錄之後，不會重複
+	e4, err := w2.Write("op4", "")
+	require.NoError(t, err)
+	assert.Equal(t, uint64(4), e4.ID)
+}
+
+func TestWAL_Open_SkipsTornLastLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.wal")
+
+	w1, err := Open(path)
+	require.NoError(t, err)
+	_, err = w1.Write("op1", "data1")
+	require.NoError(t, err)
+	require.NoError(t, w1.Close())
+
+	// 模擬崩潰時最後一行只寫了一半
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(`{"id":2,"operation":"op2","pay`)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	w2, err := Open(path)
+	require.NoError(t, err)
+	defer w2.Close()
+	assert.Equal(t, 1, w2.Len(), "寫到一半的記錄應被略過")
 }
 
 func TestWAL_RecoverReturnsCopy(t *testing.T) {

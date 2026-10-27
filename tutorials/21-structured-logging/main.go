@@ -50,7 +50,7 @@ import ( // 匯入所有需要的套件
 
 // demonstrateWhyStructured 對比傳統日誌和結構化日誌
 func demonstrateWhyStructured() { // 示範為什麼要結構化日誌
-	fmt.Println("=== 1. 為什麼需要結構化日誌 ===\n") // 印出標題
+	fmt.Print("=== 1. 為什麼需要結構化日誌 ===\n\n") // 印出標題
 
 	// ---- 傳統做法（不好）----
 	fmt.Println("【傳統做法 - 純文字】")       // 說明傳統做法
@@ -65,10 +65,12 @@ func demonstrateWhyStructured() { // 示範為什麼要結構化日誌
 	fmt.Println("\n【zap 做法 - 結構化 JSON】") // 說明 zap 做法
 
 	// zap.NewExample() 建立一個簡單的 JSON 格式 logger（示範用）
+	// TS: const logger = pino()。差別：zap 的建構函式會回傳 error，要自己決定怎麼處理（這裡先用 _ 忽略）
 	logger, _ := zap.NewProduction() // 正式環境的 JSON logger
 	defer logger.Sync()              // Sync 確保所有日誌都被寫出去（程式結束前很重要！）
 
 	// 每個欄位都有名稱和型別，JSON 格式，工具可以解析
+	// TS: logger.info({ user_id: 42, duration: 23, ip: "..." }, "使用者登入成功")。注意順序相反：pino 物件在前、zap 訊息在前
 	logger.Info("使用者登入成功", // 日誌訊息
 		zap.Int("user_id", userID),         // 整數欄位
 		zap.Duration("duration", duration), // 時間長度欄位
@@ -103,11 +105,12 @@ func demonstrateWhyStructured() { // 示範為什麼要結構化日誌
 
 // demonstrateModes 示範開發模式和正式模式的差異
 func demonstrateModes() { // 示範兩種模式
-	fmt.Println("\n=== 2. 開發模式 vs 正式模式 ===\n") // 印出標題
+	fmt.Print("\n=== 2. 開發模式 vs 正式模式 ===\n\n") // 印出標題
 
 	// ---- 開發模式：人類可讀 ----
 	fmt.Println("【Development 模式（開發用）】") // 說明開發模式
 
+	// TS: 相當於 pino + pino-pretty（transport: { target: "pino-pretty" }）；zap 開發格式是內建的，不用另外裝
 	devLogger, _ := zap.NewDevelopment()     // 建立開發模式的 logger
 	defer devLogger.Sync()                   // 確保緩衝都被寫出
 	devLogger.Debug("這是 DEBUG 訊息（開發模式才看得到）") // DEBUG 層級
@@ -147,7 +150,7 @@ func demonstrateModes() { // 示範兩種模式
 
 // demonstrateLogLevels 示範各個日誌層級
 func demonstrateLogLevels() { // 示範日誌層級
-	fmt.Println("\n=== 3. 日誌層級 ===\n") // 印出標題
+	fmt.Print("\n=== 3. 日誌層級 ===\n\n") // 印出標題
 
 	logger, _ := zap.NewDevelopment() // 開發模式（可以看到所有層級）
 	defer logger.Sync()               // 確保緩衝都被寫出
@@ -170,6 +173,7 @@ func demonstrateLogLevels() { // 示範日誌層級
 		zap.String("reason", "卡片餘額不足"), // 失敗原因
 	)
 	// logger.Fatal("資料庫連線失敗，程式結束")  // FATAL：程式會立即退出！示範時先注解掉
+	// TS: pino 的 logger.fatal() 只記錄、不會結束程式；zap 的 Fatal 會 os.Exit(1)，連 defer 都不跑
 }
 
 // ==========================================================================
@@ -189,7 +193,7 @@ func demonstrateLogLevels() { // 示範日誌層級
 
 // demonstrateFields 示範各種 zap 欄位類型
 func demonstrateFields() { // 示範欄位類型
-	fmt.Println("\n=== 4. 欄位類型（Fields）===\n") // 印出標題
+	fmt.Print("\n=== 4. 欄位類型（Fields）===\n\n") // 印出標題
 
 	logger, _ := zap.NewDevelopment() // 開發模式
 	defer logger.Sync()               // 確保緩衝都被寫出
@@ -215,8 +219,9 @@ func demonstrateFields() { // 示範欄位類型
 	logger.Error("資料庫查詢失敗",
 		zap.String("query", "SELECT * FROM articles"), // 查詢語句
 		zap.Int("user_id", 42),                        // 使用者 ID
-		zap.Error(simulatedErr),                       // 錯誤物件（不需要 key）
-		zap.Duration("timeout", 5*time.Second),        // 逾時設定
+		// TS: pino 寫 { err } 會用 serializer 展開 stack；zap.Error 固定用 "error" 當 key
+		zap.Error(simulatedErr),                // 錯誤物件（不需要 key）
+		zap.Duration("timeout", 5*time.Second), // 逾時設定
 	)
 
 	// zap.Any：任意型別（方便但慢一點）
@@ -246,7 +251,7 @@ func demonstrateFields() { // 示範欄位類型
 
 // demonstrateSugared 示範 SugaredLogger 的用法
 func demonstrateSugared() { // 示範 SugaredLogger
-	fmt.Println("\n=== 5. SugaredLogger（更方便的介面）===\n") // 印出標題
+	fmt.Print("\n=== 5. SugaredLogger（更方便的介面）===\n\n") // 印出標題
 
 	logger, _ := zap.NewDevelopment() // 建立基礎 logger
 	defer logger.Sync()               // 確保緩衝都被寫出
@@ -260,6 +265,7 @@ func demonstrateSugared() { // 示範 SugaredLogger
 	sugar.Infof("使用者 %s（%d 歲）已登入", userName, userAge) // 格式化字串
 
 	// Infow：鍵值對風格（key-value pairs，不需要 zap.String 等）
+	// TS: 比較像 winston 的 logger.info("使用者操作", { action, user })；標準庫 slog.Info("msg", "key", val) 也是這種寫法
 	sugar.Infow("使用者操作", // 訊息
 		"action", "create_article", // 鍵值對（偶數個 → key, value, key, value...）
 		"user", userName, // 鍵值對
@@ -286,7 +292,7 @@ func demonstrateSugared() { // 示範 SugaredLogger
 
 // demonstrateWith 示範 With() 的用法
 func demonstrateWith() { // 示範 With
-	fmt.Println("\n=== 6. With()：預設欄位 ===\n") // 印出標題
+	fmt.Print("\n=== 6. With()：預設欄位 ===\n\n") // 印出標題
 
 	// 全域 logger（應用程式啟動時建立一次）
 	baseLogger, _ := zap.NewDevelopment() // 建立基礎 logger
@@ -298,6 +304,7 @@ func demonstrateWith() { // 示範 With
 
 	// 為這個請求建立一個「子 logger」，帶有 request_id 和 user_id
 	// 之後這個請求的所有日誌都用 reqLogger，不需要每次都加這兩個欄位
+	// TS: const reqLogger = baseLogger.child({ request_id: requestID, user_id: userID })——pino/winston 的 child 就是 zap 的 With
 	reqLogger := baseLogger.With( // 建立子 logger
 		zap.String("request_id", requestID), // 預設帶 request_id
 		zap.Int("user_id", userID),          // 預設帶 user_id
@@ -328,13 +335,14 @@ func demonstrateWith() { // 示範 With
 
 // demonstrateNamed 示範 Named Logger
 func demonstrateNamed() { // 示範 Named Logger
-	fmt.Println("\n=== 7. Named Logger（模組日誌）===\n") // 印出標題
+	fmt.Print("\n=== 7. Named Logger（模組日誌）===\n\n") // 印出標題
 
 	baseLogger, _ := zap.NewDevelopment() // 建立基礎 logger
 	defer baseLogger.Sync()               // 確保緩衝都被寫出
 
 	// 為不同模組建立帶名稱的子 logger
 	// 日誌輸出中會顯示 "logger": "handler" 等，方便知道日誌來自哪個模組
+	// TS: pino 沒有 Named，通常寫 baseLogger.child({ module: "handler" })；zap 會把名字放進 "logger" 欄位，巢狀時用點串起來
 	handlerLogger := baseLogger.Named("handler") // Handler 層的 logger
 	usecaseLogger := baseLogger.Named("usecase") // Usecase 層的 logger
 	repoLogger := baseLogger.Named("repository") // Repository 層的 logger
@@ -368,10 +376,11 @@ func demonstrateNamed() { // 示範 Named Logger
 
 // demonstrateCustomLogger 示範自訂 Logger 設定
 func demonstrateCustomLogger() { // 示範自訂設定
-	fmt.Println("\n=== 8. 自訂 Logger 設定 ===\n") // 印出標題
+	fmt.Print("\n=== 8. 自訂 Logger 設定 ===\n\n") // 印出標題
 
 	// 使用 zap.Config 建立自訂的 logger
 	config := zap.Config{ // 建立 Logger 設定
+		// TS: pino({ level: "warn" })。AtomicLevel 之後還能在執行期改，類似 pino 的 logger.level = "debug"
 		Level:    zap.NewAtomicLevelAt(zap.WarnLevel), // 只顯示 WARN 以上（忽略 INFO 和 DEBUG）
 		Encoding: "json",                              // 輸出格式：json 或 console
 
@@ -423,6 +432,7 @@ func demonstrateCustomLogger() { // 示範自訂設定
 // 這只是示範程式碼，展示概念，不實際啟動 HTTP 伺服器
 
 // simulateHTTPRequest 模擬一個完整的 HTTP 請求日誌流程
+// TS: Node 常用 AsyncLocalStorage 讓 logger 隱式跟著 request 走；Go 沒有這種機制，logger 要明確當參數傳（或放進 context.Context）
 func simulateHTTPRequest(baseLogger *zap.Logger, requestID string, method string, path string) {
 	// 步驟 1：請求進來時，建立帶有 request_id 的子 logger
 	logger := baseLogger.With( // 建立帶有固定欄位的子 logger
@@ -454,7 +464,7 @@ func simulateHTTPRequest(baseLogger *zap.Logger, requestID string, method string
 
 // demonstrateHTTPLogging 示範 HTTP 請求的結構化日誌
 func demonstrateHTTPLogging() { // 示範 HTTP 日誌
-	fmt.Println("\n=== 9. HTTP 請求日誌（Request ID 追蹤）===\n") // 印出標題
+	fmt.Print("\n=== 9. HTTP 請求日誌（Request ID 追蹤）===\n\n") // 印出標題
 
 	baseLogger, _ := zap.NewDevelopment() // 建立基礎 logger
 	defer baseLogger.Sync()               // 確保緩衝都被寫出

@@ -2,6 +2,8 @@
 
 > **一句話總結**：Goroutine 是 Go 最強大的特性——用一個 `go` 關鍵字就能同時處理多件事，比傳統執行緒輕上百倍。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -281,6 +283,90 @@ close(jobs)  // 關閉工作 channel，worker 的 range 會結束
 | **Worker Pool** | 批量處理（如批次匯出、批次發信）|
 | **Mutex** | 記憶體快取的讀寫保護 |
 
+## 對照 TypeScript
+
+這章是 TS 開發者**心智模型差最多**的一章。先把兩邊的執行模型擺在一起：
+
+```
+Node.js：一條 JS 執行緒 + event loop
+  ┌──────────── 你的 JS 程式碼（同一時間只有一段在跑）────────────┐
+  │  await fetch()  →  交給 libuv / 作業系統去等  →  完成後排回佇列  │
+  └──────────────────────────────────────────────────────────────┘
+  ✅ I/O 可以「同時等」（Promise.all）
+  ❌ CPU 計算會卡住整條 event loop → 要開 worker_threads（獨立的 isolate，用 postMessage 溝通）
+
+Go：很多 goroutine，由 runtime 分配到多個 OS 執行緒（預設 = CPU 核心數）
+  goroutine A ─┐
+  goroutine B ─┼─→  Go 排程器  ─→  執行緒 1 / 執行緒 2 / … / 執行緒 N（真的平行）
+  goroutine C ─┘
+  ✅ I/O 和 CPU 計算都能同時進行
+  ⚠️ 多個 goroutine 會「真的同時」改同一份記憶體 → 要用 channel 或 Mutex
+```
+
+| 概念 | TypeScript / Node | Go |
+|------|-----------|-----|
+| 執行模型 | 單一 JS 執行緒 + event loop | 多個 goroutine，M:N 排程到多核心 |
+| 啟動一個非同步工作 | 呼叫 `async` 函式，得到 `Promise` | `go f()`，**沒有回傳值**，結果要靠 channel 傳回來 |
+| 等待結果 | `await` | 從 channel 收 `<-ch`，或 `wg.Wait()` |
+| 函式要不要「上色」 | 用到 `await` 的函式必須是 `async`，會一路傳染到呼叫端 | **沒有 async/await**，阻塞式寫法就好，要並發時呼叫端自己加 `go` |
+| 全部一起等 | `Promise.all([...])` | `sync.WaitGroup` + 結果 channel；要「一個失敗就全部取消」用 `errgroup.WithContext` |
+| 誰先完成用誰 | `Promise.race([...])` | `select { case <-ch1: ... case <-ch2: ... }` |
+| CPU 密集工作 | `worker_threads`（獨立記憶體，`postMessage` 複製資料） | 直接 `go`，同一份記憶體，runtime 自動用多核心 |
+| 取消 / 超時 | `AbortController`、`AbortSignal.timeout(ms)` | `context.WithCancel`、`context.WithTimeout` |
+| 限制並發數 | `p-limit` | Worker Pool 或有緩衝 channel 當 semaphore |
+| 共享資料保護 | 主執行緒內的同步程式碼不會被打斷，幾乎不需要鎖 | **需要** `sync.Mutex` / `atomic`，用 `go run -race` 抓錯 |
+
+```ts
+// TS：三個 I/O 同時等，整體 2 秒超時
+async function fetchAll(urls: string[]) {
+  const signal = AbortSignal.timeout(2000);
+  const results = await Promise.all(
+    urls.map(async (url) => {
+      const res = await fetch(url, { signal }); // 等待期間 event loop 去做別的事
+      return res.status;
+    }),
+  );
+  return results; // 有一個失敗就 reject，但其他請求仍會繼續跑（Promise 不能取消，要自己 abort）
+}
+
+// CPU 密集的計算如果直接寫在這裡，會卡住所有其他請求 → 要搬到 worker_threads
+```
+
+```go
+// Go：三個 goroutine 同時跑，整體 2 秒超時
+func fetchAll(urls []string) []int {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	results := make([]int, len(urls))
+	var wg sync.WaitGroup
+	for i, url := range urls {
+		wg.Add(1)
+		go func(i int, url string) { // 普通的阻塞式程式碼，丟到 goroutine 就並發了
+			defer wg.Done()
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				return
+			}
+			defer resp.Body.Close()
+			results[i] = resp.StatusCode // 每個 goroutine 寫不同的 index，所以不需要鎖
+		}(i, url)
+	}
+	wg.Wait()
+	return results
+}
+
+// CPU 密集的計算也一樣丟 go 就好，runtime 會分到多個核心
+```
+
+**心智轉換**：
+
+- **「非同步」不再需要特殊語法**。Node 裡要並發就得 `async/await`、回傳 `Promise`；Go 的函式一律寫成**同步、會阻塞**的樣子，要不要並發由**呼叫的人**決定（加不加 `go`）。不會有「為了用一個 await，整條呼叫鏈都變 async」的傳染問題。
+- **goroutine 是真的平行，不只是「輪流等 I/O」**。`Promise.all` 只是讓多個 I/O 一起等，JS 程式碼本身仍是一次跑一段；goroutine 會同時在多個 CPU 核心上跑，所以 CPU 密集工作不用像 `worker_threads` 那樣另開 isolate、複製資料。
+- **代價是：你必須自己處理共享記憶體**。Node 主執行緒裡 `count++` 不會被打斷；Go 裡 100 個 goroutine 同時 `count++` 就會算錯。用 channel 傳遞資料、或用 `Mutex` 保護，開發時養成 `go run -race` / `go test -race` 的習慣。
+- **`go f()` 拿不到回傳值，也沒有 `.catch()`**。結果和錯誤都要自己用 channel（或 `errgroup`）帶回來；goroutine 裡 panic 沒有 recover 會讓**整個程式**結束。另外別忘了：沒人等的 goroutine 就像沒人 await 的 Promise，可能永遠卡著（goroutine 洩漏），要用 `context` 讓它能停下來。
+
 ## 常見問題 FAQ
 
 ### Q: goroutine 洩漏（Goroutine Leak）是什麼？
@@ -324,4 +410,4 @@ Go 的設計原則：**優先用 channel，次選 Mutex**。
 
 ## 下一課預告
 
-**第二十課：Redis 快取** —— 學習如何用 Redis 加速應用程式，包括快取策略、Session 儲存、Rate Limiting，以及如何用 Docker 在本地快速啟動 Redis。
+**第二十六課：Redis 快取** —— 學習如何用 Redis 加速應用程式，包括快取策略、Session 儲存、Rate Limiting，以及如何用 Docker 在本地快速啟動 Redis。

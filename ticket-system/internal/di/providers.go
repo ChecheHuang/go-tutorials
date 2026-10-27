@@ -10,9 +10,11 @@ import (
 	"ticket-system/internal/domain"
 	"ticket-system/internal/grpc/payment"
 	"ticket-system/internal/handler"
+	"ticket-system/internal/idempotency"
 	"ticket-system/internal/mq"
 	"ticket-system/internal/repository"
 	"ticket-system/internal/usecase"
+	"ticket-system/internal/wal"
 	"ticket-system/internal/worker"
 	"ticket-system/internal/ws"
 	"ticket-system/pkg/circuitbreaker"
@@ -62,6 +64,20 @@ func ProvideStockStore(cfg *config.Config) domain.StockStore {
 }
 
 // ProvideBroker 建立 Message Queue Broker
+func ProvideWAL(cfg *config.Config) (*wal.WAL, func(), error) {
+	w, err := wal.Open(cfg.WAL.Path)
+	if err != nil {
+		return nil, nil, err
+	}
+	return w, func() { w.Close() }, nil
+}
+
+// ProvideIdempotencyStore 冪等性儲存：「每人每場限一筆」的佔位與付款 Worker 的重複訊息檢查都用它
+func ProvideIdempotencyStore() (*idempotency.Store, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	return idempotency.NewStore(ctx, time.Minute), cancel
+}
+
 func ProvideBroker() *mq.Broker {
 	return mq.NewBroker(1000)
 }
@@ -133,9 +149,11 @@ func ProvideTicketUsecase(
 	orderWrite domain.OrderWriteRepository,
 	orderRead domain.OrderReadRepository,
 	broker *mq.Broker,
+	walLog *wal.WAL,
+	idem *idempotency.Store,
 	tracer trace.Tracer,
 ) *usecase.TicketUsecase {
-	return usecase.NewTicketUsecase(stock, eventRepo, orderWrite, orderRead, broker, tracer)
+	return usecase.NewTicketUsecase(stock, eventRepo, orderWrite, orderRead, broker, walLog, idem, tracer)
 }
 
 // ProvideTicketHandler 建立 HTTP Handler
@@ -151,13 +169,14 @@ func ProvideWSHandler(hub *ws.Hub, cfg *config.Config) *handler.WSHandler {
 // ProvidePaymentWorker 建立支付 Worker
 func ProvidePaymentWorker(
 	broker *mq.Broker,
-	orderWrite domain.OrderWriteRepository,
+	ticketUsecase *usecase.TicketUsecase,
+	idem *idempotency.Store,
 	grpcComps *GRPCComponents,
 	breaker *gobreaker.CircuitBreaker[*payment.PaymentResponse],
 	hub *ws.Hub,
 	tracer trace.Tracer,
 ) *worker.PaymentWorker {
-	return worker.NewPaymentWorker(broker, orderWrite, grpcComps.Client, breaker, hub, tracer, 3)
+	return worker.NewPaymentWorker(broker, ticketUsecase, idem, grpcComps.Client, breaker, hub, tracer, 3)
 }
 
 // ProvideStockBroadcaster 建立庫存廣播器

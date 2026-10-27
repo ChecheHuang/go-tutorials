@@ -2,6 +2,8 @@
 
 > **一句話總結**：JWT 就是一張「數位門票」，登入成功後伺服器發給你，之後每次請求出示這張票，伺服器就知道你是誰。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -239,6 +241,71 @@ func (u *userUsecase) Login(req domain.LoginRequest) (*domain.LoginResponse, err
 }
 ```
 
+## 對照 TypeScript
+
+| 概念 | TypeScript（Node） | Go |
+|------|-----------|-----|
+| JWT 套件 | `jsonwebtoken`（或 `jose`） | `github.com/golang-jwt/jwt/v5` |
+| 產生 Token | `jwt.sign({ userId }, secret, { algorithm: "HS256", expiresIn: "24h" })` | `jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(key)` |
+| 驗證 Token | `jwt.verify(token, secret, { algorithms: ["HS256"] })`，失敗會 **throw** | `jwt.Parse(token, keyFunc)`，失敗**回傳 error** |
+| 限制演算法 | `algorithms: ["HS256"]` 選項 | 在 keyFunc 裡檢查 `token.Method`（或 `jwt.WithValidMethods`） |
+| 過期 | `expiresIn` 自動寫入 `exp`；過期丟 `TokenExpiredError` | 自己放 `exp`；`Parse` 自動檢查，過期回傳 `jwt.ErrTokenExpired` |
+| 取出 user id | `payload.userId` 是 `number` | `claims["user_id"].(float64)`，要轉 `uint` |
+| 型別安全的 claims | `jwt.verify(...) as JwtPayload & { userId: number }`（只是斷言） | 自訂 struct 內嵌 `jwt.RegisteredClaims`，用 `jwt.ParseWithClaims` |
+| bcrypt | `await bcrypt.hash(pw, 10)` / `await bcrypt.compare(pw, hash)`（`bcrypt` / `bcryptjs`） | `bcrypt.GenerateFromPassword` / `bcrypt.CompareHashAndPassword`（同步） |
+| 從 Header 取 token | `req.headers.authorization?.split(" ")[1]` | `strings.SplitN(c.GetHeader("Authorization"), " ", 2)` |
+| 驗證中介層 | `passport-jwt` / `express-jwt` / 自寫 middleware | 自寫 Gin middleware（部落格專案的 `JWTAuth`） |
+
+```ts
+// TS（jsonwebtoken + bcrypt）
+import jwt, { JwtPayload } from "jsonwebtoken";
+import bcrypt from "bcrypt";
+
+const secret = process.env.JWT_SECRET!;
+
+const hash = await bcrypt.hash("alice-password-123", 10);    // 非同步，避免卡住 event loop
+const ok = await bcrypt.compare("alice-password-123", hash); // true
+
+const token = jwt.sign({ user_id: 42 }, secret, { algorithm: "HS256", expiresIn: "24h" });
+
+try {
+  const payload = jwt.verify(token, secret, { algorithms: ["HS256"] }) as JwtPayload;
+  const userId: number = payload.user_id; // 本來就是 number
+} catch (err) {
+  // TokenExpiredError / JsonWebTokenError
+}
+```
+
+```go
+// Go（golang-jwt + x/crypto/bcrypt）
+secret := []byte(os.Getenv("JWT_SECRET"))
+
+hash, _ := bcrypt.GenerateFromPassword([]byte("alice-password-123"), bcrypt.DefaultCost) // 同步呼叫
+ok := bcrypt.CompareHashAndPassword(hash, []byte("alice-password-123")) == nil           // true
+
+claims := jwt.MapClaims{"user_id": 42, "exp": time.Now().Add(24 * time.Hour).Unix()}
+tokenString, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(secret)
+
+token, err := jwt.Parse(tokenString, func(t *jwt.Token) (any, error) {
+	if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok { // ≈ algorithms: ["HS256"]
+		return nil, fmt.Errorf("不支援的演算法")
+	}
+	return secret, nil
+})
+if err != nil {
+	// errors.Is(err, jwt.ErrTokenExpired) 可判斷是否過期
+	return
+}
+userID := uint(token.Claims.(jwt.MapClaims)["user_id"].(float64)) // JSON 數字 → float64
+```
+
+**心智轉換**：
+
+- **驗證失敗是回傳值，不是例外**。`jwt.verify` 失敗會 throw，要包 `try/catch`；`jwt.Parse` 回傳 `error`，用 `errors.Is(err, jwt.ErrTokenExpired)` 判斷是不是過期。
+- **`MapClaims` 裡的數字都是 `float64`**。TS 的 `payload.user_id` 就是 `number`；Go 的 `MapClaims` 是 `map[string]any`，JSON 數字一律解成 `float64`，要先斷言再轉成 `uint`。想要型別安全就定義自己的 claims struct 搭配 `ParseWithClaims`。
+- **bcrypt 在 Go 直接同步呼叫就好**。Node 要用 `await bcrypt.hash()`，因為同步版會卡住整個 event loop；Go 的 `GenerateFromPassword` 只會佔住目前這個請求的 goroutine，其他請求照常處理。
+- **演算法檢查要自己寫在 keyFunc 裡**。`jsonwebtoken` 用 `algorithms` 選項一次設定；`golang-jwt` 是在回呼裡檢查 `token.Method`（v5 也可以傳 `jwt.WithValidMethods([]string{"HS256"})`），忘了寫就少一層防護。
+
 ## 常見問題 FAQ
 
 ### Q: JWT 的 Payload 是加密的嗎？可以存使用者資料嗎？
@@ -265,4 +332,4 @@ userID := uint(claims["user_id"].(float64))
 
 ## 下一課預告
 
-**第十七課：單元測試（Unit Testing）** —— 學習如何用 Go 內建的 `testing` 套件撰寫自動化測試，包括表格驅動測試、Mock 測試，以及如何測試 HTTP Handler。
+**第十九課：單元測試（Unit Testing）** —— 學習如何用 Go 內建的 `testing` 套件撰寫自動化測試，包括表格驅動測試、Mock 測試，以及如何測試 HTTP Handler。

@@ -20,6 +20,7 @@ import (
 
 // safeCall 安全地執行函式，將 panic 轉換為 error 回傳
 // 確保即使步驟 panic，Saga 也能繼續執行後續的補償動作
+// TS: try { await fn() } catch (e) { return e }。差別：Go 的一般錯誤走回傳值，只有 panic 才需要 recover；而 recover 只能寫在 defer 裡，所以要包這層。
 func safeCall(fn func(ctx context.Context) error, ctx context.Context) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -35,6 +36,8 @@ func safeCall(fn func(ctx context.Context) error, ctx context.Context) (err erro
 //   - Name:       步驟名稱，用於日誌和錯誤訊息
 //   - Execute:    正向操作（例如扣庫存）
 //   - Compensate: 補償操作（例如回補庫存），在後續步驟失敗時被呼叫
+//
+// TS: type Step = { name: string; execute: (signal: AbortSignal) => Promise<void>; compensate: (signal: AbortSignal) => Promise<void> }。差別：函式型別一樣能當欄位，只是回傳 error 而非 Promise。
 type Step struct {
 	Name       string
 	Execute    func(ctx context.Context) error
@@ -43,14 +46,15 @@ type Step struct {
 
 // Result 代表 Saga 執行的結果
 type Result struct {
-	Success     bool   // 整個 Saga 是否成功
-	FailedStep  string // 失敗的步驟名稱（如果有的話）
-	CompErrors  []error // 補償過程中發生的錯誤
+	Success    bool    // 整個 Saga 是否成功
+	FailedStep string  // 失敗的步驟名稱（如果有的話）
+	CompErrors []error // 補償過程中發生的錯誤
 }
 
 // Saga 是 Saga 模式的編排器（Orchestrator）
 //
 // 負責依序執行步驟，並在失敗時反向補償
+// TS: Node 生態沒有內建 saga，常見是自己寫 orchestrator，或用 Temporal TS SDK 的 workflow + 補償。差別：這裡是單一 process 的同步編排，沒有 Temporal 那種持久化狀態與自動重試。
 type Saga struct {
 	name  string
 	steps []Step
@@ -103,6 +107,7 @@ func (s *Saga) Run(ctx context.Context) (*Result, error) {
 	// 記錄已成功執行的步驟索引，用於失敗時的反向補償
 	completedSteps := make([]int, 0, len(s.steps))
 
+	// TS: for (const [i, step] of steps.entries()) { try { await step.execute() } catch (e) { await compensate(done); throw e } }。差別：沒有 try/catch，失敗是 if err != nil 分支。
 	for i, step := range s.steps {
 		slog.Info("Saga 執行步驟",
 			"saga", s.name,
@@ -146,6 +151,7 @@ func (s *Saga) compensate(ctx context.Context, completedSteps []int) []error {
 	compErrors := make([]error, 0)
 
 	// 反向遍歷已完成的步驟
+	// TS: for (const idx of [...completed].reverse()) { ... }，錯誤收進 AggregateError。差別：Go 沒有 reverse 迭代語法，用倒數的 for；錯誤收集成 []error 回傳。
 	for i := len(completedSteps) - 1; i >= 0; i-- {
 		stepIdx := completedSteps[i]
 		step := s.steps[stepIdx]

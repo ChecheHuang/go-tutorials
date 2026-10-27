@@ -2,6 +2,8 @@
 
 > **一句話總結**：訊息佇列就像郵局 — 寄信的人不需要等收信的人在家，信放進郵箱就好。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -359,6 +361,88 @@ func (b *Broker) Publish(topic string, payload any) {
 4. 支付成功 → broker.Publish("order.paid", order)
 5. StockBroadcaster 收到 → 透過 WebSocket 推播庫存變更給前端
 ```
+
+---
+
+## 對照 TypeScript
+
+| 概念 | TypeScript（Node） | Go |
+|------|-----------|-----|
+| 程序內「佇列」 | `EventEmitter`（`emit` 是**同步**呼叫 listener，不排隊） | 有緩衝的 `chan Message`（真的排隊，滿了會擋或丟） |
+| Redis 工作佇列 | **BullMQ**：`queue.add()` / `new Worker(name, fn)` | **asynq**（`hibiken/asynq`）或 go-redis 的 `XAdd` / `XReadGroup` / `XAck` |
+| RabbitMQ | **amqplib**：`ch.sendToQueue()` / `ch.consume()` | **amqp091-go**：`ch.PublishWithContext()` / `ch.Consume()` |
+| Kafka | **kafkajs**：`producer.send()` / `consumer.run({ eachMessage })` | **segmentio/kafka-go**、**IBM/sarama**、**confluent-kafka-go** |
+| ACK | `ch.ack(msg)` / `ch.nack(msg, false, false)` | `d.Ack(false)` / `d.Nack(false, false)` |
+| 重試 + 退避 | BullMQ `{ attempts: 3, backoff: { type: "exponential", delay: 1000 } }` | asynq `asynq.MaxRetry(3)`；或像本課自己寫 |
+| 死信 | BullMQ failed set；RabbitMQ `x-dead-letter-exchange` | asynq archived tasks；RabbitMQ 一樣用 `x-dead-letter-exchange` |
+| 消費並行度 | BullMQ `{ concurrency: 5 }`、amqplib `ch.prefetch(5)`（同一條 event loop 交錯執行） | 開 N 個 goroutine 讀同一個 channel（**真的平行**），再搭配 `ch.Qos(5, 0, false)` |
+| 停止消費者 | `await worker.close()` / `ch.cancel(consumerTag)` | `cancel()` 讓 `ctx.Done()` 觸發，goroutine 自己退出 |
+
+```ts
+// TS（amqplib）：callback 消費，手動 ack
+import amqp from "amqplib";
+
+const conn = await amqp.connect("amqp://localhost");
+const ch = await conn.createChannel();
+await ch.assertQueue("emails", { durable: true });
+await ch.prefetch(5); // 同時最多 5 則未 ack 的訊息
+
+// Producer
+ch.sendToQueue("emails", Buffer.from(JSON.stringify({ to: "a@example.com" })), {
+  persistent: true,
+  messageId: "email-1", // 冪等鍵
+});
+
+// Consumer
+await ch.consume("emails", async (msg) => {
+  if (!msg) return;
+  try {
+    await sendEmail(JSON.parse(msg.content.toString()));
+    ch.ack(msg); // 處理成功才 ack → At-least-once
+  } catch {
+    ch.nack(msg, false, false); // 不重新排隊；有設定 DLX 就進死信佇列
+  }
+});
+```
+
+```go
+// Go（amqp091-go）：Consume 回傳一個 channel，用 for range 讀
+conn, _ := amqp.Dial("amqp://localhost")
+ch, _ := conn.Channel()
+q, _ := ch.QueueDeclare("emails", true, false, false, false, nil) // durable
+ch.Qos(5, 0, false)
+
+// Producer
+body, _ := json.Marshal(EmailTask{To: "a@example.com"})
+ch.PublishWithContext(ctx, "", q.Name, false, false, amqp.Publishing{
+	ContentType:  "application/json",
+	DeliveryMode: amqp.Persistent,
+	MessageId:    "email-1", // 冪等鍵
+	Body:         body,
+})
+
+// Consumer：autoAck=false，開 5 個 goroutine 平行消費
+msgs, _ := ch.Consume(q.Name, "", false, false, false, false, nil)
+for range 5 {
+	go func() {
+		for d := range msgs {
+			var task EmailTask
+			if err := json.Unmarshal(d.Body, &task); err != nil || sendEmail(task) != nil {
+				d.Nack(false, false) // 不重新排隊；有設定 DLX 就進死信佇列
+				continue
+			}
+			d.Ack(false) // 處理成功才 ack → At-least-once
+		}
+	}()
+}
+```
+
+**心智轉換**：
+
+- **`EventEmitter` 不是佇列，channel 才是**。Node 的 `emitter.emit()` 會**當場同步**呼叫每個 listener，沒有緩衝、沒有背壓；Go 有緩衝的 channel 是真正的 FIFO 佇列，滿了 `ch <- msg` 會擋住（或像本課用 `select/default` 丟棄）。
+- **「並行度」的意思不一樣**。BullMQ 的 `concurrency: 5` 是同一條 event loop 上交錯跑 5 個 async 工作，遇到 CPU 密集的處理還是會互相卡住；Go 開 5 個 goroutine 讀同一個 channel 是**真的平行**，也因此共用的狀態（像本課的 `retryCount` map）要加鎖。
+- **消費迴圈是 `for range`，不是 callback**。amqp091-go、kafka-go 都把訊息交給你一個 channel 或一個阻塞的 `ReadMessage(ctx)`；要停止就 cancel `ctx` 或關閉連線，讓迴圈自然結束。
+- **訊息內容要明確解碼**。TS 的 `JSON.parse` 回傳 `any`，型別只是標註；Go 要 `json.Unmarshal` 進 struct，本課用 `Payload any` + `msg.Payload.(Order)` 型別斷言，執行期會真的檢查型別。
 
 ---
 

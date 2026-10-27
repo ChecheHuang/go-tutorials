@@ -2,6 +2,8 @@
 
 > **一句話總結**：資深工程師不是想「系統怎麼跑」，而是先想「系統怎麼壞」。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -625,12 +627,14 @@ CREATE INDEX idx_outbox_unpublished ON outbox (created_at)
 
 ### 搶票系統程式碼對照
 
-| 模式 | 檔案 | 關鍵函式 |
-|------|------|---------|
-| WAL | `wal.go` | `WAL.Write()`, `WAL.Recover()` |
-| Saga | `saga.go` | `Saga.Execute()`, `Saga.Compensate()` |
-| Idempotency | `idempotency/store.go` | `Store.CheckAndSet()`, `Store.SaveResult()` |
-| Outbox | `outbox.go` (如有) | `Outbox.Write()`, `OutboxRelay.Run()` |
+上面各節的程式碼是概念示意；`ticket-system/` 裡實際接進搶票流程的版本如下：
+
+| 模式 | 檔案 | 關鍵函式 | 用在哪裡 |
+|------|------|---------|---------|
+| WAL | `ticket-system/internal/wal/wal.go` | `Open()`, `Write()`, `Commit()` / `Fail()`, `Recover()` | `GrabTicket` 動庫存前寫入；`CompletePayment` 標記結果；啟動時 `RecoverFromWAL()` 取消崩潰前的訂單 |
+| Saga | `ticket-system/internal/saga/saga.go` | `New()`, `AddStep()`, `Run()` | `GrabTicket`：扣庫存 → 建訂單 → 送付款佇列 |
+| Idempotency | `ticket-system/internal/idempotency/store.go` | `TryMark()`, `Unmark()` | `PaymentWorker` 擋 MQ 重複投遞；`GrabTicket` 每人每場限一筆 |
+| Outbox | （未實作） | — | 本專案的 MQ 是 in-memory，改由 WAL 恢復處理「建了訂單但訊息沒送出」的情況 |
 
 ---
 
@@ -645,6 +649,75 @@ CREATE INDEX idx_outbox_unpublished ON outbox (created_at)
 | 這四個模式怎麼一起用？ | 全部 | 第六節 |
 
 ---
+
+## 對照 TypeScript
+
+**WAL、Saga、Idempotency、Outbox 都是架構模式，跟語言無關，Node 做法相同**。真正跟語言有關的只有兩件事：「取消 / 逾時怎麼往下傳」和「生態系有哪些現成工具」。
+
+| 面向 | Node | Go |
+|------|-----------|-----|
+| 取消與逾時 | `AbortController` / `AbortSignal.timeout(ms)`，傳 `{ signal }` 給 `fetch` 等 API | `context.WithTimeout` / `WithCancel`，`ctx` 當第一個參數一路傳 |
+| Saga 步驟 | `{ execute: (signal) => Promise<void>, compensate: ... }` | `SagaStep{ Execute: func(ctx) error, Compensate: ... }` |
+| Saga 框架 | Temporal TypeScript SDK、自己寫 orchestrator；BullMQ Flow 可做步驟編排 | Temporal Go SDK（Temporal 本身就是 Go 寫的）、自己寫 |
+| Retry | `p-retry`、`async-retry`、BullMQ job 的 `attempts` + `backoff` | `cenkalti/backoff`、手寫迴圈 |
+| Idempotency 儲存 | Redis `SET key value NX EX ttl`（ioredis / node-redis）、DB unique constraint | 完全相同（go-redis 的 `SetNX`、DB unique constraint） |
+| Outbox | Prisma `$transaction([...])` / Knex `trx` 同時寫訂單 + outbox，再用 poller 或 Debezium 發送 | `db.BeginTx` 同時寫訂單 + outbox，再用 poller 或 Debezium 發送 |
+| 執行緒安全 | 單執行緒，一般 JS 物件不會被同時改（跨 worker / 跨機器仍需鎖） | 多 goroutine 共用的資料要 `sync.Mutex`（本課 `WAL`、`IdempotencyStore` 都有加） |
+
+```ts
+// TS：Saga orchestrator，取消訊號用 AbortSignal 往下傳
+type SagaStep = {
+  name: string;
+  execute: (signal: AbortSignal) => Promise<void>;
+  compensate: (signal: AbortSignal) => Promise<void>;
+};
+
+async function runSaga(steps: SagaStep[], signal = AbortSignal.timeout(10_000)) {
+  const done: SagaStep[] = [];
+  for (const step of steps) {
+    try {
+      await step.execute(signal);
+      done.push(step);
+    } catch (err) {
+      for (const s of done.reverse()) {
+        await s.compensate(AbortSignal.timeout(5_000)).catch(e => console.error('補償失敗，需人工介入', s.name, e));
+      }
+      throw new Error(`saga failed at ${step.name}`, { cause: err });
+    }
+  }
+}
+```
+
+```go
+// Go：同一件事，取消訊號用 ctx 往下傳
+func runSaga(ctx context.Context, steps []SagaStep) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	var done []SagaStep
+	for _, step := range steps {
+		if err := step.Execute(ctx); err != nil {
+			for i := len(done) - 1; i >= 0; i-- {
+				cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second) // 補償不該被原本的逾時取消
+				if cerr := done[i].Compensate(cctx); cerr != nil {
+					slog.Error("補償失敗，需人工介入", "step", done[i].Name, "error", cerr)
+				}
+				ccancel()
+			}
+			return fmt.Errorf("saga failed at %s: %w", step.Name, err)
+		}
+		done = append(done, step)
+	}
+	return nil
+}
+```
+
+**心智轉換**：
+
+- **模式本身不用重學**。如果你在 Node 用過 Stripe 的 `Idempotency-Key`、做過 Prisma + outbox，這章的概念直接沿用，只是換成 Go 的語法。
+- **`AbortSignal` ≈ `ctx.Done()`，但 Go 的 ctx 是「慣例上一定要傳」**。Node 很多函式庫不收 `signal`，取消常常傳不下去；Go 生態幾乎所有 I/O 函式第一個參數都是 `ctx`，逾時能一路傳到 DB 和 HTTP 呼叫。
+- **補償要用新的 ctx / signal**。原本的請求已經逾時或被取消時，補償動作如果沿用同一個 ctx，會一開始就被取消——這個坑在兩個語言都存在。
+- **Node 單執行緒不代表不用鎖**。單一 process 內的 Map 確實不會被同時改，但只要開多個 Pod 或 worker，冪等 key 和 WAL 就必須放在 Redis / DB 這類共享儲存，跟 Go 一樣。
 
 ## FAQ
 

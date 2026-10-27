@@ -45,7 +45,7 @@
 //   middleware/ → JWT、Logging 中介層
 //   main.go     → 組裝所有元件（DI Container）
 //
-// 執行方式：go run ./tutorials/24-clean-arch-advanced
+// 執行方式：go run ./tutorials/29-clean-arch-advanced
 // ==========================================================================
 
 package main // 宣告這是 main 套件
@@ -88,6 +88,7 @@ import (
 
 // Article 文章實體（業務核心概念）
 // 只包含業務相關欄位，不含任何框架標籤
+// TS: 像一個沒有 TypeORM 裝飾器的純 class / interface Article { id: number; title: string; ... }
 type Article struct {
 	ID        uint      // 唯一識別碼
 	Title     string    // 標題
@@ -123,6 +124,9 @@ var (
 
 // ArticleRepository 文章資料存取介面（定義在 Domain 層！）
 // Repository 的「契約」：Usecase 透過這個介面存取資料，不管底層是什麼
+// TS: NestJS 要另外定義 export const ARTICLE_REPO = Symbol() 當 token 才能注入 interface。
+//
+//	差別：Go 的介面在執行期是真的型別，直接當參數型別就能注入，不需要 token。
 type ArticleRepository interface {
 	FindByID(id uint) (*Article, error)                          // 根據 ID 查詢
 	FindByAuthor(authorID uint) ([]*Article, error)              // 查詢作者的所有文章
@@ -158,6 +162,7 @@ type ArticleUsecase interface {
 
 // ArticleModel GORM 用的資料庫模型（跟 Domain 的 Article 分開，避免污染）
 // 為什麼要分開？因為 GORM tag 是基礎設施細節，不應該出現在 Domain 層
+// TS: 相當於 TypeORM 的 @Entity() class（或 Prisma 產生的型別），只在 repository 內使用、對外轉成 domain 物件
 type ArticleModel struct {
 	ID        uint           `gorm:"primaryKey"`                    // 主鍵
 	Title     string         `gorm:"size:200;not null;index"`       // 標題（加索引）
@@ -326,6 +331,9 @@ type articleUsecase struct {
 }
 
 // NewArticleUsecase 建立 ArticleUsecase（依賴注入用）
+// TS: @Injectable() class ArticleService { constructor(@Inject(ARTICLE_REPO) private repo: ArticleRepository) {} }。
+//
+//	差別：Go 沒有裝飾器和容器，建構子就是普通函式，由 main() 自己呼叫。
 func NewArticleUsecase(repo ArticleRepository, logger *zap.Logger) ArticleUsecase {
 	return &articleUsecase{repo: repo, logger: logger} // 回傳介面
 }
@@ -384,6 +392,7 @@ func (u *articleUsecase) UpdateArticle(id, authorID uint, input UpdateArticleInp
 
 	// 業務規則：只有作者才能更新
 	if existing.AuthorID != authorID { // 如果不是作者
+		// TS: throw new ForbiddenError()，交給 Exception Filter。Go 是把錯誤當「回傳值」交給上一層
 		return nil, ErrArticleForbidden // 回傳 403 錯誤
 	}
 
@@ -437,7 +446,8 @@ func (h *ArticleHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware 
 	router.GET("/articles/:id", h.GetArticle) // 取得單篇文章
 
 	// 需要認證的路由（需要 JWT）
-	auth := router.Group("/")                     // 建立子路由組
+	auth := router.Group("/") // 建立子路由組
+	// TS: NestJS 在 controller 方法上加 @UseGuards(JwtAuthGuard)；Go 是把 middleware 掛在路由群組上
 	auth.Use(authMiddleware)                      // 套用 JWT 中介層
 	auth.POST("/articles", h.CreateArticle)       // 建立文章
 	auth.PUT("/articles/:id", h.UpdateArticle)    // 更新文章
@@ -472,6 +482,9 @@ type errorResponse struct {
 }
 
 // handleError 把 Domain 錯誤轉換成對應的 HTTP 狀態碼
+// TS: NestJS 的 @Catch(ArticleNotFoundError) class ... implements ExceptionFilter。
+//
+//	差別：Go 用 errors.Is 比對「錯誤值」，不是用 instanceof 比對例外類別。
 func handleError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, ErrArticleNotFound): // 找不到 → 404
@@ -725,7 +738,7 @@ func LoggingMiddleware(logger *zap.Logger) gin.HandlerFunc {
 
 func main() { // 程式進入點
 	fmt.Println("==========================================")
-	fmt.Println(" 第二十四課：Clean Architecture 進階")
+	fmt.Println(" 第二十九課：Clean Architecture 進階")
 	fmt.Println("==========================================")
 
 	// ──── 1. 初始化日誌（最先初始化，所有元件都需要它）────
@@ -762,6 +775,8 @@ func main() { // 程式進入點
 	//      ↓
 	//   Router
 
+	// TS: 這三行就是 NestJS 的 @Module({ providers: [...] })，只是沒有容器在執行期幫你解析。
+	//     少傳一個依賴，Go 會「編譯失敗」；Nest 要到啟動時才報 "can't resolve dependencies"
 	articleRepo := NewGormArticleRepository(db, zapLogger)         // Repository
 	articleUsecase := NewArticleUsecase(articleRepo, zapLogger)    // Usecase
 	articleHandler := NewArticleHandler(articleUsecase, zapLogger) // Handler
@@ -809,6 +824,7 @@ func main() { // 程式進入點
 
 	// API v2（示範：加上 X-API-Version header）
 	// 實際上 v2 可以有不同的 Handler，這裡只示範版本控制的結構
+	// TS: NestJS 用 app.enableVersioning({ type: VersioningType.URI }) + @Version("2")；Go 直接開一個路由群組
 	apiV2 := router.Group("/api/v2")
 	apiV2.Use(func(c *gin.Context) {
 		c.Header("X-API-Version", "2") // 在所有 v2 回應加上版本 header
@@ -884,6 +900,8 @@ func main() { // 程式進入點
 	fmt.Println("按 Ctrl+C 優雅關閉...")
 
 	// 等待系統信號（SIGINT = Ctrl+C，SIGTERM = Docker/K8s 發的關閉信號）
+	// TS: process.on("SIGTERM", ...) 或 NestJS 的 app.enableShutdownHooks()；
+	//     Go 用 channel 接信號，再呼叫 srv.Shutdown(ctx) 等進行中的請求完成（類似 Node 的 server.close()）
 	quit := make(chan os.Signal, 1)                      // 建立信號接收 channel
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM) // 訂閱 SIGINT 和 SIGTERM
 	sig := <-quit                                        // 阻塞等待信號

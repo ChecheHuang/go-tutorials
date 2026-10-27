@@ -34,6 +34,8 @@ import (
 //	greet   → 函式名稱
 //	(name string) → 參數列表（參數名稱 型別）
 //	string  → 回傳值的型別
+//
+// TS: function greet(name: string): string { ... }。Go 用 func，型別寫在名字後面，回傳型別也不用冒號
 func greet(name string) string {
 	return "你好，" + name + "！" // return 把值回傳給呼叫者
 }
@@ -64,6 +66,9 @@ func multiply(a, b int) int {
 //   }
 
 // divide 計算 a ÷ b，回傳兩個值：(商, 錯誤)
+// TS: function divide(a: number, b: number): number { if (b === 0) throw new Error(...) }
+//
+//	差別：TS 用 throw，簽名上看不出會失敗；Go 把 error 放進回傳值，呼叫端一定看得到
 func divide(a, b float64) (float64, error) {
 	if b == 0 { // 除數不能是 0
 		// fmt.Errorf() 建立一個「錯誤物件」
@@ -80,6 +85,7 @@ func divide(a, b float64) (float64, error) {
 
 // getMinMax 找出切片中的最小值和最大值
 // (min, max int) 是命名回傳值：min 和 max 會自動宣告為 int 變數
+// TS: 沒有命名回傳值，通常回傳物件 return { min, max } 再解構 const { min, max } = getMinMax(nums)
 func getMinMax(numbers []int) (min, max int) {
 	min = numbers[0] // 先假設第一個是最小的
 	max = numbers[0] // 先假設第一個是最大的
@@ -105,6 +111,7 @@ func getMinMax(numbers []int) (min, max int) {
 
 // sum 可以接收任意數量的 int 參數
 // numbers 在函式內部的型別是 []int（int 的切片）
+// TS: function sum(...numbers: number[])。Go 的 ... 寫在型別前面，numbers 在函式內是 []int
 func sum(numbers ...int) int {
 	total := 0                  // 初始化總和為 0
 	for _, n := range numbers { // 遍歷所有傳入的數字
@@ -128,6 +135,9 @@ func sum(numbers ...int) int {
 //
 // transform 參數的型別是 func(string) string
 // 意思是：「一個接收 string、回傳 string 的函式」
+// TS: function apply(items: string[], transform: (s: string) => string) { return items.map(transform) }
+//
+//	Go 沒有陣列的 .map()，所以這裡自己用 for 迴圈實作
 func apply(items []string, transform func(string) string) []string {
 	result := make([]string, len(items)) // 建立一個跟原切片一樣長的新切片
 	for i, item := range items {         // 遍歷每個元素
@@ -144,7 +154,7 @@ func apply(items []string, transform func(string) string) []string {
 
 // HandlerFunc 是一個函式型別：接收 string，不回傳值
 // 這跟 Gin 框架的 gin.HandlerFunc 概念一樣
-type HandlerFunc func(request string)
+type HandlerFunc func(request string) // TS: type HandlerFunc = (request: string) => void
 
 // useHandler 接收一個 HandlerFunc 型別的參數
 func useHandler(path string, handler HandlerFunc) {
@@ -160,6 +170,7 @@ func useHandler(path string, handler HandlerFunc) {
 
 // makeCounter 回傳一個函式
 // 回傳型別 func() int 表示「一個不接收參數、回傳 int 的函式」
+// TS: function makeCounter() { let count = 0; return () => ++count; }。閉包行為跟 TS 完全一樣
 func makeCounter() func() int {
 	count := 0 // 這個變數會被回傳的函式「記住」（捕獲）
 
@@ -184,6 +195,7 @@ func processFile(filename string) {
 	// defer 不是「現在」執行，而是「函式結束時」才執行
 	// 就像你進教室後在門上貼便利貼：「離開時記得關燈」
 	defer fmt.Printf("  3. 關閉檔案：%s（defer 延遲執行）\n", filename)
+	// TS: 最接近 try { ... } finally { close() }。但 defer 綁整個函式、寫在開頭，不需要包一層 try 區塊
 
 	fmt.Printf("  2. 處理檔案：%s\n", filename)
 	// 函式結束 → 執行 defer 的內容
@@ -235,7 +247,7 @@ func main() {
 
 	// 如果你已經有一個切片，要展開傳入，加上 ... 後綴
 	nums := []int{1, 2, 3, 4, 5}
-	fmt.Println("sum(nums...) =", sum(nums...)) // 把切片展開成 sum(1,2,3,4,5)
+	fmt.Println("sum(nums...) =", sum(nums...)) // 把切片展開成 sum(1,2,3,4,5)（TS: sum(...nums)，... 方向相反）
 
 	// --- 5. 函式作為參數 ---
 	fmt.Println("\n=== 5. 函式作為參數 ===")
@@ -248,6 +260,7 @@ func main() {
 
 	// 傳入「匿名函式」（沒有名字的函式，也叫 lambda）
 	// 就地定義一個函式，直接傳進去
+	// TS: apply(fruits, (s) => `[ ${s} ]`)。Go 沒有箭頭函式，匿名函式要寫完整的 func 和型別
 	decorated := apply(fruits, func(s string) string {
 		return "[ " + s + " ]" // 在每個水果名稱前後加上方括號
 	})

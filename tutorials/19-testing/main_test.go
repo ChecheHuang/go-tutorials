@@ -1,5 +1,5 @@
 // ==========================================================================
-// 第十七課：單元測試 — 測試檔案
+// 第十九課：單元測試 — 測試檔案
 // ==========================================================================
 //
 // 測試檔案的命名規則：
@@ -12,9 +12,9 @@
 //   - 例如：TestAdd、TestDivide、TestUserValidate
 //
 // 執行方式：
-//   go test -v ./tutorials/17-testing/        # 詳細輸出所有測試結果
-//   go test -cover ./tutorials/17-testing/    # 顯示測試覆蓋率（幾 % 的程式碼被測試到）
-//   go test -run TestAdd ./tutorials/17-testing/  # 只跑名稱包含 TestAdd 的測試
+//   go test -v ./tutorials/19-testing/        # 詳細輸出所有測試結果
+//   go test -cover ./tutorials/19-testing/    # 顯示測試覆蓋率（幾 % 的程式碼被測試到）
+//   go test -run TestAdd ./tutorials/19-testing/  # 只跑名稱包含 TestAdd 的測試
 // ==========================================================================
 
 package main // 必須和 main.go 同一個 package
@@ -34,9 +34,11 @@ import ( // 匯入需要的套件
 
 // TestAdd 測試 Add 函式
 // 測試函式名稱 = Test + 被測試函式名稱
+// TS: test("Add", () => { expect(add(2, 3)).toBe(5) })。差別：Go 不用 import 測試框架的全域函式，名字以 Test 開頭就會被 go test 找到
 func TestAdd(t *testing.T) { // t 是測試控制器，用來記錄錯誤和控制測試
 	result := Add(2, 3) // 呼叫被測試的函式
-	if result != 5 {    // 如果結果不符合預期
+	// TS: expect(result).toBe(5)。差別：Go 標準庫沒有 expect/assert，就是普通的 if 判斷
+	if result != 5 { // 如果結果不符合預期
 		// t.Errorf：記錄錯誤訊息，但測試繼續執行（不會立即停止）
 		t.Errorf("Add(2, 3) = %d，期望 5", result) // %d 是整數佔位符
 	}
@@ -53,6 +55,7 @@ func TestAdd(t *testing.T) { // t 是測試控制器，用來記錄錯誤和控�
 // TestAddTableDriven 用表格驅動方式測試 Add 函式
 func TestAddTableDriven(t *testing.T) { // 表格驅動測試函式
 	// 定義測試案例表格（匿名結構體切片）
+	// TS: 相當於 Vitest/Jest 的 test.each([{ name, a, b, expected }, ...])。差別：Go 沒有專用 API，就是 slice + for 迴圈
 	tests := []struct { // 定義每個測試案例的格式
 		name     string // 測試案例的名稱（出錯時方便識別）
 		a, b     int    // 輸入：兩個整數
@@ -68,6 +71,7 @@ func TestAddTableDriven(t *testing.T) { // 表格驅動測試函式
 	for _, tt := range tests { // 走訪每個測試案例（tt 是 "table test" 的縮寫）
 		// t.Run 建立子測試（Sub-test）
 		// 這樣每個測試案例可以獨立執行、獨立報告
+		// TS: 像 describe("Add") 裡的 it(tt.name, ...)。可用 go test -run 'TestAddTableDriven/正數相加' 單獨跑，類似 vitest -t
 		t.Run(tt.name, func(t *testing.T) { // 子測試的名稱是 tt.name
 			result := Add(tt.a, tt.b)  // 執行被測試的函式
 			if result != tt.expected { // 如果結果不符合期望
@@ -88,6 +92,7 @@ func TestDivide(t *testing.T) { // 測試除法函式
 		result, err := Divide(10, 3) // 10 ÷ 3 ≈ 3.333...
 		if err != nil {              // 如果回傳了錯誤（不應該）
 			// t.Fatalf：記錄錯誤並立即停止當前子測試（比 t.Errorf 更嚴格）
+			// TS: Jest 的 expect 失敗本來就會丟例外中止；Go 只有 Fatalf 會中止，Errorf 會繼續往下跑
 			t.Fatalf("不應該有錯誤，但得到: %v", err) // 致命錯誤，立即停止
 		}
 		// 浮點數比較不能用 ==（因為有精度問題），要用「範圍比較」
@@ -180,6 +185,8 @@ func TestUserIsAdult(t *testing.T) { // 測試是否成年
 //   3. 把 Mock 注入到 UserService 中進行測試
 
 // mockUserRepository 是 UserRepository 介面的「假實作」
+// TS: const repo = { findById: vi.fn(), create: vi.fn() }。差別：Go 沒有 vi.fn() 自動記錄呼叫，
+// 要自己寫一個實作介面的 struct（或用 mockery / gomock 產生程式碼）
 type mockUserRepository struct { // 模擬的資料庫
 	users map[int]*User // 用 map 模擬資料表（key=ID, value=User）
 }
@@ -283,6 +290,7 @@ func TestGetUserHandler(t *testing.T) { // 測試取得使用者的 HTTP Handler
 
 		// 2. 建立假的回應記錄器（用來接收 Handler 的回應）
 		w := httptest.NewRecorder() // 建立 ResponseRecorder
+		// TS: 類似 supertest(app).get("/users?id=1")，但 Go 不經過網路、不用 listen port，直接把 req/w 丟給 handler
 
 		// 3. 直接呼叫 Handler（不需要啟動 HTTP 伺服器！）
 		handler.GetUserHandler(w, req) // 執行 Handler

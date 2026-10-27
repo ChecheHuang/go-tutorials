@@ -2,6 +2,8 @@
 
 > **一句話總結**：HTTP 是「發簡訊」（問一句答一句），WebSocket 是「打電話」（保持通話，雙方隨時可以說話）。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -209,6 +211,78 @@ conn.SetPongHandler(func(string) error {
 })
 ```
 
+## 對照 TypeScript
+
+| 概念 | TypeScript（Node） | Go |
+|------|-----------|-----|
+| 常用套件 | `ws`（原生協定）/ `socket.io`（自有協定 + 房間、重連） | `gorilla/websocket`（原生協定，定位接近 `ws`） |
+| 建立伺服器 | `new WebSocketServer({ server })` 或 `{ port }` | `websocket.Upgrader{}` + `upgrader.Upgrade(w, r, nil)` |
+| 收訊息 | `ws.on("message", cb)`（事件回呼） | `conn.ReadMessage()`（**阻塞**呼叫，放在迴圈裡） |
+| 送訊息 | `ws.send(data)`（不阻塞，進記憶體緩衝） | `conn.WriteMessage(...)`（阻塞，同一時間只能一個寫入者） |
+| 並發模型 | 單執行緒 event loop，所有連線共用 | **一條連線兩個 goroutine**（readPump + writePump） |
+| 所有連線清單 | `wss.clients`（內建 Set） | 自己維護 `map[*Client]bool`（Hub） |
+| 心跳 | `ws.ping()` + `ws.on("pong")`；socket.io 內建 | `PingMessage` + `SetPongHandler` + `SetReadDeadline` |
+| 慢客戶端 | `ws.bufferedAmount` 自己檢查，否則一直堆在記憶體 | 有緩衝 channel 滿了就斷線（明確上限） |
+
+```ts
+// TS（ws 套件）：事件回呼，所有連線都在同一條 event loop 上
+import { WebSocketServer, WebSocket } from "ws";
+
+const wss = new WebSocketServer({ port: 8080 });
+
+wss.on("connection", (ws, req) => {
+  const username = new URL(req.url!, "http://x").searchParams.get("username") ?? "匿名";
+
+  ws.on("message", (raw) => {
+    const msg = { ...JSON.parse(raw.toString()), username, timestamp: new Date() };
+    const data = JSON.stringify(msg);
+    // 直接遍歷所有連線送出：event loop 一次只跑一段程式，不會撞在一起
+    for (const client of wss.clients) {
+      if (client.readyState === WebSocket.OPEN) client.send(data);
+    }
+  });
+
+  ws.on("close", () => console.log(`${username} 離開`));
+});
+```
+
+```go
+// Go（gorilla/websocket）：每條連線自己的 goroutine，廣播交給 Hub
+func wsHandler(hub *Hub, w http.ResponseWriter, r *http.Request) {
+	conn, err := upgrader.Upgrade(w, r, nil) // HTTP → WebSocket
+	if err != nil {
+		return
+	}
+	client := &Client{hub: hub, conn: conn, send: make(chan []byte, 256)}
+	hub.register <- client
+
+	go client.writePump() // 唯一的寫入者：從 send channel 拿訊息寫出去
+	go client.readPump()  // 阻塞讀取：for { conn.ReadMessage() } → hub.broadcast
+}
+
+// Hub 在自己的 goroutine 裡用 select 一次處理一件事，clients map 不用上鎖
+func (h *Hub) run() {
+	for {
+		select {
+		case c := <-h.register:
+			h.clients[c] = true
+		case c := <-h.unregister:
+			delete(h.clients, c)
+			close(c.send)
+		case msg := <-h.broadcast:
+			h.broadcastToAll(msg)
+		}
+	}
+}
+```
+
+**心智轉換**：
+
+- **Node 是「一條 event loop 服務所有連線」，Go 是「一條連線一組 goroutine」**。Node 裡 `for (const c of wss.clients) c.send()` 很安全，因為同一時間只有一段 JS 在跑；Go 的 goroutine 真的會同時跑，多個 goroutine 同時寫同一條 `conn` 就出事，所以才需要 Hub + 每條連線唯一的 `writePump`。
+- **讀取是「阻塞迴圈」不是「事件回呼」**。Go 沒有 `on("message")`，而是 `for { conn.ReadMessage() }`。阻塞在 goroutine 裡很便宜（不是作業系統執行緒），一萬條連線就是兩萬個 goroutine，正常。
+- **`gorilla/websocket` 對應的是 `ws`，不是 `socket.io`**。房間、自動重連、ack 這些 socket.io 內建的功能，在 Go 要自己做（本章的 Hub、roomID 就是在做這件事）。另外 socket.io 有自己的協定，瀏覽器原生 `new WebSocket()` 連不上 socket.io 伺服器，但可以直接連 Go 這個伺服器。
+- **背壓（backpressure）要自己決定**。Node 的 `ws.send()` 不會擋你，慢客戶端的資料會默默堆在記憶體；Go 用固定大小的 channel，滿了就斷線，上限是寫在程式碼裡、看得見的。
+
 ## 常見問題 FAQ
 
 ### Q: 為什麼要兩個 goroutine（readPump + writePump）？
@@ -252,9 +326,9 @@ CheckOrigin: func(r *http.Request) bool {
 
 1. **多聊天室**：修改 Hub，讓 `broadcastToAll` 只廣播給同一 `roomID` 的客戶端
 2. **私訊**：加入 `to` 欄位，若 `type == "private"`，只發給指定 username 的客戶端
-3. **歷史訊息**：用 Redis List（第二十課）儲存最近 50 條訊息，新客戶端連線時把歷史訊息發過去
+3. **歷史訊息**：用 Redis List（第二十六課）儲存最近 50 條訊息，新客戶端連線時把歷史訊息發過去
 4. **上線名單**：加一個 `/users` API，回傳目前在線的所有使用者名稱
 
 ## 下一課預告
 
-**第二十四課：Clean Architecture 進階** —— 把前面所有技術（Gin + GORM + Redis + zap + JWT）整合進一個完整的 Clean Architecture 專案，實作依賴注入（Dependency Injection）。
+**第二十八課：資料庫進階（Database Advanced）** —— 學習索引、N+1 問題與 `Preload`、Raw SQL、Migration 和 SavePoint，讓資料庫查詢快上百倍、結構變更也有版本可追。

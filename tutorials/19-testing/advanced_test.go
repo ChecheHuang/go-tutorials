@@ -1,5 +1,5 @@
 // ==========================================================================
-// 第十七課：進階測試補充
+// 第十九課：進階測試補充
 // ==========================================================================
 //
 // 這個檔案補充三個重要的進階測試技巧：
@@ -9,11 +9,11 @@
 //   3. 基準測試（Benchmark）— 測量程式碼的效能
 //
 // 執行方式：
-//   go test -v ./tutorials/17-testing/                    # 全部測試
-//   go test -v -run TestIntegration ./tutorials/17-testing/ # 只跑整合測試
-//   go test -bench=. ./tutorials/17-testing/              # 只跑基準測試
-//   go test -race ./tutorials/17-testing/                 # 競爭條件偵測
-//   go test -cover ./tutorials/17-testing/                # 顯示覆蓋率
+//   go test -v ./tutorials/19-testing/                    # 全部測試
+//   go test -v -run TestIntegration ./tutorials/19-testing/ # 只跑整合測試
+//   go test -bench=. ./tutorials/19-testing/              # 只跑基準測試
+//   go test -race ./tutorials/19-testing/                 # 競爭條件偵測
+//   go test -cover ./tutorials/19-testing/                # 顯示覆蓋率
 // ==========================================================================
 
 package main // 和 main.go 同 package
@@ -268,10 +268,10 @@ func TestIntegrationPostRepository(t *testing.T) {
 // 基準測試用來測量程式碼的效能（每秒可以執行幾次）
 //
 // 執行方式：
-//   go test -bench=. ./tutorials/17-testing/              # 跑所有 Benchmark
-//   go test -bench=BenchmarkAdd ./tutorials/17-testing/   # 只跑特定 Benchmark
-//   go test -bench=. -benchmem ./tutorials/17-testing/    # 顯示記憶體分配
-//   go test -bench=. -count=5 ./tutorials/17-testing/     # 重複 5 次取平均值
+//   go test -bench=. ./tutorials/19-testing/              # 跑所有 Benchmark
+//   go test -bench=BenchmarkAdd ./tutorials/19-testing/   # 只跑特定 Benchmark
+//   go test -bench=. -benchmem ./tutorials/19-testing/    # 顯示記憶體分配
+//   go test -bench=. -count=5 ./tutorials/19-testing/     # 重複 5 次取平均值
 //
 // 輸出格式：
 //   BenchmarkAdd-8   1000000000   0.3125 ns/op
@@ -346,11 +346,11 @@ func (c *SafeCounter) Increment() {
 }
 
 // TestRaceConditionSafe 測試執行緒安全的計數器
-// 執行：go test -race -run TestRaceConditionSafe ./tutorials/17-testing/
+// 執行：go test -race -run TestRaceConditionSafe ./tutorials/19-testing/
 func TestRaceConditionSafe(t *testing.T) {
 	// 這個測試本身不測功能，主要是讓你知道如何用 -race 偵測
 	// 如果程式有 race condition，執行 go test -race 時會報告
-	t.Log("💡 用 'go test -race ./tutorials/17-testing/' 偵測競爭條件")
+	t.Log("💡 用 'go test -race ./tutorials/19-testing/' 偵測競爭條件")
 	t.Log("   Race Detector 會在執行時動態偵測所有並發問題")
 	t.Log("   建議在 CI/CD 中永遠加上 -race flag")
 }

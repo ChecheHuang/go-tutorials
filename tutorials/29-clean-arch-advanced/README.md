@@ -2,6 +2,8 @@
 
 > **一句話總結**：依賴注入讓每個元件只知道「介面（契約）」，不管實作細節，這樣可以獨立測試，也可以輕易替換底層技術。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -258,6 +260,80 @@ project/
 | PUT | /api/v1/articles/:id | Bearer Token | 更新文章（只有作者）|
 | DELETE | /api/v1/articles/:id | Bearer Token | 刪除文章（只有作者）|
 
+## 對照 TypeScript
+
+| 概念 | TypeScript（NestJS） | Go（本章） |
+|------|-----------|-----|
+| 模組劃分 | `@Module({ controllers, providers })` | 一般的 package（`domain/`、`usecase/`…），沒有模組宣告 |
+| 宣告依賴 | `constructor(@Inject(ARTICLE_REPO) private repo: ArticleRepository)` | `NewArticleUsecase(repo ArticleRepository, logger *zap.Logger)` |
+| 依賴介面 | interface 編譯後消失，要另外用 **token**（字串 / Symbol）綁定 | 介面型別本身就能當參數，**不需要 token** |
+| 誰負責組裝 | Nest IoC 容器在**執行期**解析 `providers` | `main()` 裡**手動**一行一行 `New...` |
+| 業務錯誤 → HTTP | 丟自訂 Error，用 `@Catch()` Exception Filter 轉換 | 回傳 `error`，Handler 用 `errors.Is` 轉換 |
+| 驗證 / 授權 | `@UseGuards(JwtAuthGuard)` | Gin middleware：`auth.Use(JWTMiddleware(...))` |
+| ORM 模型 vs 領域物件 | TypeORM `@Entity()` class / Prisma 產生的型別 vs 自訂 domain class | `ArticleModel`（有 gorm tag）vs `Article`（乾淨的 struct） |
+| API 版本 | `app.enableVersioning({ type: VersioningType.URI })` + `@Version("2")` | `router.Group("/api/v2")` |
+| 健康檢查 | `@nestjs/terminus` 的 `HealthCheckService` | 自己寫 `/healthz`、`/readyz` handler |
+| 優雅關閉 | `app.enableShutdownHooks()` + `onApplicationShutdown()` | `signal.Notify` + `srv.Shutdown(ctx)` |
+| 單元測試換假物件 | `Test.createTestingModule({ providers: [{ provide: ARTICLE_REPO, useValue: mockRepo }] })` | `NewArticleUsecase(&MockArticleRepository{}, logger)` |
+
+```ts
+// TS（NestJS）：容器在執行期依照 providers 自動組裝
+export const ARTICLE_REPO = Symbol("ARTICLE_REPO"); // interface 執行期不存在，只好用 token
+
+@Injectable()
+export class ArticleService {
+  constructor(@Inject(ARTICLE_REPO) private readonly repo: ArticleRepository) {}
+
+  async update(id: number, authorId: number, input: UpdateArticleInput) {
+    const existing = await this.repo.findById(id);
+    if (!existing) throw new ArticleNotFoundError();               // 交給 Exception Filter 轉 404
+    if (existing.authorId !== authorId) throw new ForbiddenError(); // 轉 403
+    return this.repo.update(id, input);
+  }
+}
+
+@Module({
+  controllers: [ArticleController],
+  providers: [ArticleService, { provide: ARTICLE_REPO, useClass: PrismaArticleRepository }],
+})
+export class ArticleModule {}
+```
+
+```go
+// Go：沒有容器、沒有裝飾器，建構子就是普通函式
+type articleUsecase struct {
+	repo   ArticleRepository // 介面型別直接當欄位，不需要 token
+	logger *zap.Logger
+}
+
+func NewArticleUsecase(repo ArticleRepository, logger *zap.Logger) ArticleUsecase {
+	return &articleUsecase{repo: repo, logger: logger}
+}
+
+func (u *articleUsecase) UpdateArticle(id, authorID uint, input UpdateArticleInput) (*Article, error) {
+	existing, err := u.repo.FindByID(id)
+	if err != nil {
+		return nil, err // ErrArticleNotFound，由 Handler 轉 404
+	}
+	if existing.AuthorID != authorID {
+		return nil, ErrArticleForbidden // 由 Handler 轉 403
+	}
+	return u.repo.Update(id, input)
+}
+
+// main()：這幾行就是整個「DI 容器」
+repo := NewGormArticleRepository(db, zapLogger)
+uc := NewArticleUsecase(repo, zapLogger)
+handler := NewArticleHandler(uc, zapLogger)
+```
+
+**心智轉換**：
+
+- **`main()` 就是你的 `@Module`**。NestJS 由容器在啟動時解析依賴圖；Go 沒有容器，你在 `main()` 手動 `New` 出每一個元件、照順序傳進去。少傳一個參數會**編譯失敗**，不會等到啟動才噴 `Nest can't resolve dependencies`。
+- **不需要 injection token**。TS 的 interface 在執行期不存在，所以 Nest 要用 `Symbol` / 字串 token 綁定介面；Go 的介面是真正的型別，直接寫在參數上即可。
+- **錯誤是回傳值，不是例外**。NestJS 習慣 `throw new NotFoundException()` 讓 filter 接住；Go 的 Usecase 回傳 `ErrArticleNotFound`，由 Handler 明確用 `errors.Is` 翻成狀態碼——流程在程式碼裡看得見，但每一層都要自己把 `err` 往上傳。
+- **介面通常定義在「使用方」**。Nest 常見 `ArticleRepository` 跟實作放在一起；Go 慣例是 Domain / Usecase 這邊定義它需要的小介面，Repository 那邊只要「剛好有這些方法」就自動符合（隱式實作）。
+
 ## 常見問題 FAQ
 
 ### Q: 依賴注入一定要自己手動寫嗎？
@@ -290,4 +366,4 @@ type articleUsecase struct {
 
 ## 下一課預告
 
-**第二十五課：gRPC 基礎** —— 學習 gRPC 和 Protocol Buffers，用更高效率的二進位格式在服務之間通訊（微服務架構的標配）。
+**第三十課：gRPC 基礎** —— 學習 gRPC 和 Protocol Buffers，用更高效率的二進位格式在服務之間通訊（微服務架構的標配）。

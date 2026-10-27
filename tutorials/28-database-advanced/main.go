@@ -17,7 +17,7 @@
 //   每次找東西都要從第一頁翻到最後一頁
 //   有了索引 = 先看目錄，直接翻到正確頁碼
 //
-// 執行方式：go run ./tutorials/22-database-advanced
+// 執行方式：go run ./tutorials/28-database-advanced
 // ==========================================================================
 
 package main // 宣告這是 main 套件
@@ -55,6 +55,9 @@ type Tag struct {
 }
 
 // Post 文章模型（示範複合索引）
+// TS: Prisma 在 schema.prisma 寫 model Post { authorId Int; @@index([authorId]) }。
+//
+//	差別：Go 把索引寫在 struct tag 裡，跟型別定義放在同一個地方，不用另外跑 generate。
 type Post struct {
 	ID        uint      `gorm:"primaryKey"`                    // 主鍵
 	Title     string    `gorm:"size:200;not null"`             // 標題
@@ -99,7 +102,7 @@ type Post struct {
 
 // demonstrateIndexes 示範索引的效果
 func demonstrateIndexes(db *gorm.DB) { // 示範索引
-	fmt.Println("=== 1. 索引（Index）===\n") // 印出標題
+	fmt.Print("=== 1. 索引（Index）===\n\n") // 印出標題
 
 	// 在 GORM 的 struct tag 中加索引：
 	// `gorm:"index"`              → 普通索引
@@ -177,7 +180,7 @@ func demonstrateIndexes(db *gorm.DB) { // 示範索引
 
 // demonstrateNPlusOne 示範 N+1 問題和解法
 func demonstrateNPlusOne(db *gorm.DB) { // 示範 N+1 問題
-	fmt.Println("\n=== 2. N+1 查詢問題 ===\n") // 印出標題
+	fmt.Print("\n=== 2. N+1 查詢問題 ===\n\n") // 印出標題
 
 	// 開啟 GORM 的 SQL 日誌，讓你看到實際執行的 SQL 數量
 	debugDB := db.Debug() // Debug 模式會印出每一條 SQL
@@ -188,6 +191,7 @@ func demonstrateNPlusOne(db *gorm.DB) { // 示範 N+1 問題
 	var posts []Post              // 儲存查詢到的文章
 	debugDB.Limit(3).Find(&posts) // 查詢 3 篇文章（1 次 SQL）
 
+	// TS: for (const p of posts) await prisma.author.findUnique({ where: { id: p.authorId } })，一樣是 N+1
 	for _, post := range posts { // 遍歷每篇文章
 		var author Author                     // 儲存作者
 		debugDB.First(&author, post.AuthorID) // 每次迴圈都查一次資料庫！（N 次 SQL）
@@ -198,6 +202,7 @@ func demonstrateNPlusOne(db *gorm.DB) { // 示範 N+1 問題
 	// ---- 方法 B：用 Preload 解決（DO THIS！）----
 	fmt.Println("\n✅ 【Preload 解法】只需 2 次 SQL：")
 
+	// TS: prisma.post.findMany({ include: { author: true }, take: 3 })。字串 "Author" 是欄位名，打錯要到執行期才會報錯
 	var postsWithAuthors []Post                                // 儲存帶有作者資料的文章
 	debugDB.Preload("Author").Limit(3).Find(&postsWithAuthors) // Preload 自動批量查詢
 	// ↑ GORM 自動執行：
@@ -259,7 +264,7 @@ func demonstrateNPlusOne(db *gorm.DB) { // 示範 N+1 問題
 
 // demonstrateRawSQL 示範原始 SQL 的用法
 func demonstrateRawSQL(db *gorm.DB) { // 示範原始 SQL
-	fmt.Println("\n=== 3. 原始 SQL（Raw SQL）===\n") // 印出標題
+	fmt.Print("\n=== 3. 原始 SQL（Raw SQL）===\n\n") // 印出標題
 
 	// ---- 查詢：db.Raw().Scan() ----
 	fmt.Println("【db.Raw()：複雜查詢】")
@@ -271,6 +276,7 @@ func demonstrateRawSQL(db *gorm.DB) { // 示範原始 SQL
 	}
 
 	var stats []CountryStats // 儲存統計結果
+	// TS: await prisma.$queryRaw<CountryStats[]>`SELECT ...`。差別：Go 不用泛型標註，結果直接 Scan 進 struct slice
 	db.Raw(`
 		SELECT country, COUNT(*) as author_count
 		FROM authors
@@ -299,6 +305,7 @@ func demonstrateRawSQL(db *gorm.DB) { // 示範原始 SQL
 		WHERE authors.country = ?
 		ORDER BY posts.created_at DESC
 	`, "Taiwan").Scan(&summaries) // ? 會被 "Taiwan" 替換（安全的方式）
+	// TS: Prisma 寫 `... WHERE country = ${country}`（tagged template 自動參數化）；knex 寫 knex.raw("... = ?", [country])
 
 	fmt.Println("台灣作者的文章：")
 	for _, s := range summaries { // 遍歷結果
@@ -362,6 +369,10 @@ func demonstrateRawSQL(db *gorm.DB) { // 示範原始 SQL
 //   - 不記錄遷移歷史（不知道哪些改動已執行）
 //   - 上線前可能需要維護視窗（migration 時間不可控）
 
+// TS: 相當於 prisma migrate dev / knex migrate:latest；AutoMigrate 比較像 prisma db push（不留遷移紀錄）。
+//
+//	差別：Prisma migrate 預設只產生 up；golang-migrate 和 knex 一樣是 up/down 成對。
+
 // MigrationRecord 模擬遷移記錄表（golang-migrate 會自動管理這個表）
 type MigrationRecord struct {
 	Version   int64     `gorm:"primaryKey"` // 遷移版本號（通常用時間戳）
@@ -371,7 +382,7 @@ type MigrationRecord struct {
 
 // demonstrateMigration 示範 Migration 概念
 func demonstrateMigration(db *gorm.DB) { // 示範遷移管理
-	fmt.Println("\n=== 4. 資料庫遷移管理（Migration）===\n") // 印出標題
+	fmt.Print("\n=== 4. 資料庫遷移管理（Migration）===\n\n") // 印出標題
 
 	// 建立示範用的遷移記錄表
 	db.AutoMigrate(&MigrationRecord{}) // 建立 migration_records 表
@@ -450,7 +461,7 @@ func demonstrateMigration(db *gorm.DB) { // 示範遷移管理
 
 // demonstrateTransaction 示範進階交易用法
 func demonstrateTransaction(db *gorm.DB) { // 示範交易進階
-	fmt.Println("\n=== 5. 交易（Transaction）進階 ===\n") // 印出標題
+	fmt.Print("\n=== 5. 交易（Transaction）進階 ===\n\n") // 印出標題
 
 	// ---- 基本交易（複習）----
 	fmt.Println("【基本交易複習】")
@@ -460,6 +471,8 @@ func demonstrateTransaction(db *gorm.DB) { // 示範交易進階
 	db.First(&author1)           // 取第一個作者
 	db.Offset(1).First(&author2) // 取第二個作者
 
+	// TS: await prisma.$transaction(async (tx) => { ... })。
+	//     差別：TS 是 throw 例外才 rollback；Go 是 closure 回傳非 nil 的 error 才 rollback
 	err := db.Transaction(func(tx *gorm.DB) error { // 開始交易
 		// 在 tx 中的所有操作要嘛全成功，要嘛全失敗
 		post1 := Post{Title: "交易測試文章 1", AuthorID: author1.ID, Status: "published"}
@@ -495,6 +508,7 @@ func demonstrateTransaction(db *gorm.DB) { // 示範交易進階
 	tx.Create(&postA) // 在交易中建立
 	fmt.Printf("✅ 建立文章 A（ID: %d）\n", postA.ID)
 
+	// TS: Prisma 沒有 SavePoint API；knex 在 trx 裡再開 trx.transaction() 就會用 savepoint
 	tx.SavePoint("after_post_a") // 建立 SavePoint，名稱為 "after_post_a"
 	fmt.Println("📍 建立 SavePoint: after_post_a")
 
@@ -532,11 +546,13 @@ func demonstrateTransaction(db *gorm.DB) { // 示範交易進階
 
 // demonstrateOptimizations 示範查詢優化技巧
 func demonstrateOptimizations(db *gorm.DB) { // 示範查詢優化
-	fmt.Println("\n=== 6. 查詢優化技巧 ===\n") // 印出標題
+	fmt.Print("\n=== 6. 查詢優化技巧 ===\n\n") // 印出標題
 
 	// ---- Select：只取需要的欄位 ----
 	fmt.Println("【Select：只取需要的欄位（不要 SELECT *）】")
 
+	// TS: prisma.post.findMany({ select: { id: true, title: true, authorId: true } }) 回傳型別會自動縮窄。
+	//     差別：Go 沒有這種推導，要自己宣告一個只有這幾個欄位的 struct
 	type PostTitle struct { // 只需要標題和作者 ID 的輕量 struct
 		ID       uint
 		Title    string
@@ -602,6 +618,7 @@ func demonstrateOptimizations(db *gorm.DB) { // 示範查詢優化
 	// 如果一次全查，記憶體會爆炸：var allPosts []Post; db.Find(&allPosts) ← 不要這樣！
 	// 用 FindInBatches 分批處理：每批 2 筆（示範用，實際通常 100-1000）
 
+	// TS: Prisma 沒有 FindInBatches，要自己寫 while 迴圈 + findMany({ take: 100, skip: 1, cursor: { id: lastId } })
 	totalProcessed := 0 // 記錄處理的總筆數
 	result := db.FindInBatches(&[]Post{}, 2, func(tx *gorm.DB, batch int) error {
 		var batchPosts []Post             // 這批的文章
@@ -691,7 +708,7 @@ var _ = errors.New // 確保 errors 套件被引用
 
 func main() { // 程式進入點
 	fmt.Println("==========================================") // 分隔線
-	fmt.Println(" 第二十二課：資料庫進階（Database Advanced）")            // 標題
+	fmt.Println(" 第二十八課：資料庫進階（Database Advanced）")            // 標題
 	fmt.Println("==========================================") // 分隔線
 
 	db := initDB() // 初始化資料庫

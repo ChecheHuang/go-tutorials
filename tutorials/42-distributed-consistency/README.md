@@ -2,6 +2,8 @@
 
 > **一句話總結**：分散式系統不追求「絕對一致」，而是在一致性、可用性、效能之間做出正確的取捨。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -693,6 +695,60 @@ func (r *Reconciler) Run(ctx context.Context, eventID string) ([]Discrepancy, er
 | 最終一致性使用者會察覺嗎？ | 使用者體驗設計 | 第八節 |
 
 ---
+
+## 對照 TypeScript
+
+**CAP、Inventory Token、2PC vs Saga、對帳、最終一致性都跟語言無關，Node 做法相同**。分散式鎖、原子扣庫存、樂觀 / 悲觀鎖最後都落在 Redis 和 DB 上，Node 和 Go 只是 client API 不同。唯一真正和語言有關的，是「單一 process 內的並發」：
+
+| 面向 | Node | Go |
+|------|-----------|-----|
+| 分散式鎖（單機 Redis） | ioredis：`redis.set(key, owner, 'PX', ttl, 'NX')` | go-redis：`rdb.SetNX(ctx, key, owner, ttl)` |
+| Redlock / 現成套件 | `redlock` | `go-redsync/redsync` |
+| 安全解鎖（比對 owner） | Lua：`redis.eval(script, 1, key, owner)` | `redis.NewScript(lua).Run(ctx, rdb, []string{key}, owner)` |
+| 原子扣庫存 | `redis.decrby` / Lua script | `rdb.DecrBy` / Lua script |
+| 樂觀鎖 | Prisma `updateMany({ where: { id, version }, data: { version: { increment: 1 } } })` 看 `count` | `UPDATE ... WHERE id = ? AND version = ?` 看 `RowsAffected` |
+| 悲觀鎖 | `` prisma.$transaction(async tx => tx.$queryRaw`SELECT ... FOR UPDATE`) `` | `tx.QueryRowContext(ctx, "SELECT ... FOR UPDATE")` |
+| process 內計數器 | 同步程式碼不會被打斷，`stock--` 本身安全 | 多 goroutine 同時跑，要 `atomic.Int32` 或 `sync.Mutex` |
+
+```ts
+// TS：Node 單執行緒也會超賣——race 發生在 await 的空檔
+let stock = 10;
+async function buy() {
+  if (stock > 0) {
+    await chargePayment();  // ← 這裡讓出 event loop，其他 buy() 也通過了 stock > 0 的檢查
+    stock--;                // 結果一樣超賣
+  }
+}
+
+// 正解：把「檢查 + 扣減」交給 Redis 原子執行（多個 Pod 也安全）
+const left = await redis.eval(
+  `local s = tonumber(redis.call('GET', KEYS[1]) or '0')
+   if s >= tonumber(ARGV[1]) then return redis.call('DECRBY', KEYS[1], ARGV[1]) end
+   return -2`, 1, `stock:${eventId}`, 1);
+```
+
+```go
+// Go：goroutine 是真的同時跑，連沒有 I/O 的 stock-- 都會 race
+var stock int32 = 10
+go func() {
+	if stock > 0 { // 多個 goroutine 同時讀到 > 0
+		stock--    // data race（go run -race 會抓到）
+	}
+}()
+
+// 正解一（單一 process 內）：atomic
+var safe atomic.Int32
+if safe.Add(-1) < 0 { safe.Add(1) }
+
+// 正解二（多個 Pod）：跟 Node 一樣交給 Redis Lua
+left, err := deductScript.Run(ctx, rdb, []string{"stock:" + eventID}, 1).Int()
+```
+
+**心智轉換**：
+
+- **「Node 單執行緒所以不會有 race」只對了一半**。同步程式碼確實不會被打斷，但 check-then-act 中間只要有一個 `await`，其他請求就能插進來；而且一旦開多個 Pod，記憶體裡的變數本來就不共享。
+- **Go 的 race 更早出現**：連完全沒有 I/O 的 `stock--` 都可能被兩個 goroutine 同時執行。Go 提供 `go test -race` / `go run -race` 偵測，Node 沒有對應工具，因為 Node 沒有這類 data race。
+- **跨機器的一致性兩邊完全相同**：分散式鎖、fencing token、Lua 原子扣減、樂觀鎖的 version 欄位、對帳 job——都是靠 Redis / DB 保證，不是靠語言。
 
 ## FAQ
 

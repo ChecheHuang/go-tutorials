@@ -2,6 +2,8 @@
 
 > **一句話總結**：gRPC 讓你像呼叫本地函式一樣呼叫遠端服務，比 REST 快 5-10 倍，是微服務標配。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -391,6 +393,88 @@ func (s *paymentServer) ProcessPayment(ctx context.Context, req *PaymentRequest)
 ```
 
 注意：搶票系統用 **JSON codec** 取代 protobuf，讓教學可以直接執行，不需安裝 protoc。
+
+---
+
+## 對照 TypeScript
+
+| 概念 | TypeScript（Node） | Go |
+|------|-----------|-----|
+| 執行期套件 | `@grpc/grpc-js` | `google.golang.org/grpc` |
+| 從 `.proto` 產生程式碼 | `protoc --plugin=protoc-gen-ts_proto --ts_proto_opt=outputServices=grpc-js` | `protoc --go_out=. --go-grpc_out=.` |
+| 產生的伺服器型別 | `ArticleServiceServer`（每個方法是 `handleUnaryCall<Req, Res>`） | `ArticleServiceServer` interface（`GetArticle(ctx, *Req) (*Res, error)`） |
+| 實作方法 | `getArticle(call, callback) { callback(null, res) }` | `func (s *server) GetArticle(ctx, req) (*Article, error)` |
+| 回傳錯誤 | `callback({ code: status.NOT_FOUND, details: "..." })` | `return nil, status.Error(codes.NotFound, "...")` |
+| 註冊與啟動 | `server.addService(ArticleServiceService, impl)` + `bindAsync(...)` | `pb.RegisterArticleServiceServer(s, impl)` + `s.Serve(lis)` |
+| Metadata | `const md = new Metadata(); md.set("authorization", ...)` | `metadata.AppendToOutgoingContext(ctx, "authorization", ...)` |
+| 逾時 | 每次呼叫傳 `{ deadline: Date.now() + 1000 }` | `context.WithTimeout(ctx, time.Second)` |
+| 攔截器 | client `interceptors` 選項；伺服器端需較新版（1.10+）的 `new Server({ interceptors })` | `grpc.UnaryInterceptor(...)` / `grpc.ChainUnaryInterceptor(...)` |
+| 64 位元整數 | ts-proto 預設轉成 `number`（超過 2^53 會出錯，可改 `forceLong=bigint`） | `uint64` / `int64` 原生精確 |
+
+```ts
+// TS（@grpc/grpc-js + ts-proto 產生的 ./gen/article）
+import { Server, ServerCredentials, Metadata, credentials, status } from "@grpc/grpc-js";
+import { ArticleServiceService, ArticleServiceClient, type ArticleServiceServer } from "./gen/article";
+
+// 伺服器：callback 風格
+const impl: ArticleServiceServer = {
+  getArticle(call, callback) {
+    const article = articles.get(call.request.id);
+    if (!article) return callback({ code: status.NOT_FOUND, details: `文章 ${call.request.id} 不存在` });
+    callback(null, article);
+  },
+  // ...其他方法
+};
+const server = new Server();
+server.addService(ArticleServiceService, impl);
+server.bindAsync("0.0.0.0:50051", ServerCredentials.createInsecure(), () => {});
+
+// 客戶端：metadata 和 deadline 分開傳
+const client = new ArticleServiceClient("localhost:50051", credentials.createInsecure());
+const md = new Metadata();
+md.set("authorization", "Bearer valid-token");
+client.getArticle({ id: 1 }, md, { deadline: Date.now() + 1000 }, (err, res) => {
+  if (err?.code === status.NOT_FOUND) console.log("不存在");
+  else console.log(res?.title);
+});
+```
+
+```go
+// Go（protoc-gen-go + protoc-gen-go-grpc 產生的 pb 套件）
+type server struct {
+	pb.UnimplementedArticleServiceServer // 沒實作的方法自動回 Unimplemented
+}
+
+// 伺服器：普通的「回傳 (結果, error)」函式
+func (s *server) GetArticle(ctx context.Context, req *pb.GetArticleRequest) (*pb.Article, error) {
+	article, ok := articles[req.Id]
+	if !ok {
+		return nil, status.Errorf(codes.NotFound, "文章 %d 不存在", req.Id)
+	}
+	return article, nil
+}
+
+s := grpc.NewServer()
+pb.RegisterArticleServiceServer(s, &server{})
+go s.Serve(lis)
+
+// 客戶端：metadata 和逾時都放在 context 裡
+client := pb.NewArticleServiceClient(conn)
+ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+defer cancel()
+ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer valid-token")
+res, err := client.GetArticle(ctx, &pb.GetArticleRequest{Id: 1})
+if status.Code(err) == codes.NotFound {
+	fmt.Println("不存在")
+}
+```
+
+**心智轉換**：
+
+- **`context` 一個參數就裝了 deadline、取消和 metadata**。grpc-js 把 metadata、deadline 拆成不同參數；Go 全部放進 `ctx`，而且你把同一個 `ctx` 傳給下游的 gRPC 呼叫時，逾時和取消會**自動一路傳下去**。
+- **每個 RPC 都在自己的 goroutine 裡跑**。Node 單執行緒，handler 裡改共用的 `Map` 不會撞；Go 的 gRPC server 會**同時**執行多個請求，像本章 `articleService.articles` 這種共用 map，正式環境要加 `sync.Mutex`，否則會 data race。
+- **錯誤要用 `status.Error`，不是一般的 error**。在 Go 回傳 `fmt.Errorf(...)`，客戶端只會收到 `codes.Unknown`；這跟 grpc-js 裡 callback 一個普通 `Error` 一樣，都會失去語意。
+- **產生的程式碼長得很「Go」**。ts-proto 會把欄位轉成 camelCase、預設用 `number` 表示 64 位元整數；Go 產生的是大寫開頭的欄位（`req.Id`）、精確的 `uint64`，而且伺服器要嵌入 `UnimplementedXxxServer` 才能向前相容。
 
 ---
 

@@ -10,6 +10,7 @@ import (
 type Config struct {
 	Server   ServerConfig
 	Database DatabaseConfig
+	WAL      WALConfig
 	Redis    RedisConfig
 	Log      LogConfig
 	GRPC     GRPCConfig
@@ -23,6 +24,10 @@ type ServerConfig struct {
 
 type DatabaseConfig struct {
 	DSN string
+}
+
+type WALConfig struct {
+	Path string // WAL 檔案路徑（第 40 課），崩潰重啟後靠它找出做到一半的搶票
 }
 
 type RedisConfig struct {
@@ -50,6 +55,7 @@ func Load() *Config {
 	v.SetDefault("server.mode", "debug")
 	v.SetDefault("server.allowed_origins", []string{})
 	v.SetDefault("database.dsn", "ticket.db")
+	v.SetDefault("wal.path", "ticket.wal")
 	v.SetDefault("redis.addr", "localhost:6379")
 	v.SetDefault("redis.password", "")
 	v.SetDefault("redis.db", 0)
@@ -71,6 +77,7 @@ func Load() *Config {
 			AllowedOrigins: v.GetStringSlice("server.allowed_origins"),
 		},
 		Database: DatabaseConfig{DSN: v.GetString("database.dsn")},
+		WAL:      WALConfig{Path: v.GetString("wal.path")},
 		Redis:    RedisConfig{Addr: v.GetString("redis.addr"), Password: v.GetString("redis.password"), DB: v.GetInt("redis.db")},
 		Log:      LogConfig{Level: v.GetString("log.level"), Format: v.GetString("log.format")},
 		GRPC:     GRPCConfig{Port: v.GetString("grpc.port")},

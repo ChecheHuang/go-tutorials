@@ -2,9 +2,6 @@
 # 使用 Go 官方映像進行編譯
 FROM golang:1.23-alpine AS builder
 
-# 安裝 CGO 所需的 C 編譯器（SQLite 需要）
-RUN apk add --no-cache gcc musl-dev
-
 WORKDIR /app
 
 # 先複製 go.mod 和 go.sum，利用 Docker 快取層加速重複建置
@@ -15,14 +12,15 @@ RUN go mod download
 COPY . .
 
 # 編譯為靜態二進位檔
-RUN CGO_ENABLED=1 go build -o /app/server ./cmd/server/
+# 專案用的 glebarez/sqlite（底層 modernc.org/sqlite）是純 Go 實作，不需要 CGO
+RUN CGO_ENABLED=0 go build -o /app/server ./cmd/server/
 
 # === 階段 2：執行階段 ===
 # 使用最小化的 Alpine 映像，減小最終映像大小
 FROM alpine:3.19
 
-# 安裝 SQLite 執行時所需的共享函式庫與 CA 憑證
-RUN apk add --no-cache ca-certificates sqlite-libs
+# 安裝 CA 憑證（HTTPS 需要）；純 Go 的 SQLite 不需要額外的共享函式庫
+RUN apk add --no-cache ca-certificates
 
 WORKDIR /app
 

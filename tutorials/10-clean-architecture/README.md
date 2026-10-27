@@ -3,6 +3,8 @@
 > **這是整個教學系列最重要的一課。**
 > 理解了這一課，你就能理解部落格專案的每一行程式碼為什麼要這樣寫。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -471,6 +473,85 @@ usecase := NewArticleUsecase(mockRepo)
 _, err := usecase.Update(1, 999, req)  // userID=999 不是作者
 assert(err != nil)                      // 應該回傳權限錯誤
 ```
+
+---
+
+## 對照 TypeScript
+
+| 概念 | TypeScript（NestJS 分層） | Go（本課 / 部落格專案） |
+|------|-----------|-----|
+| 展示層 | `@Controller()` class | Handler struct（`CLIHandler` / `ArticleHandler`） |
+| 業務邏輯層 | `@Injectable()` Service | Usecase struct（`todoUsecase`） |
+| 資料存取層 | Repository（TypeORM / Prisma 包一層） | Repository struct（memory / GORM） |
+| 抽象 | `interface TodoRepository { ... }` | `type TodoRepository interface { ... }` |
+| 宣告依賴 | `constructor(private readonly repo: TodoRepository) {}` | `type todoUsecase struct { repo TodoRepository }` |
+| 誰負責組裝 | Nest 的 **DI 容器**（`@Module({ providers })`） | **你自己**在 `main()` 裡 `New...` 再傳進去 |
+| 依賴介面時的注入 | 介面編譯後消失，要用 token：`@Inject(TODO_REPO)` | 直接傳任何滿足介面的值，不需要 token |
+| 不對外公開實作 | `export` 只匯出介面 / 工廠 | 型別名稱小寫（`todoUsecase`），建構函式回傳介面 |
+
+```ts
+// TS（NestJS）：靠裝飾器 + DI 容器幫你組裝
+export const TODO_REPO = Symbol("TODO_REPO");
+
+export interface TodoRepository {
+  create(todo: Todo): Promise<void>;
+  findById(id: number): Promise<Todo | null>;
+}
+
+@Injectable()
+export class TodoService {
+  constructor(@Inject(TODO_REPO) private readonly repo: TodoRepository) {}
+
+  async createTodo(userId: number, title: string): Promise<Todo> {
+    if (title.trim() === "") throw new BadRequestException("標題不能為空");
+    const todo: Todo = { id: 0, title, completed: false, userId, createdAt: new Date() };
+    await this.repo.create(todo);
+    return todo;
+  }
+}
+
+@Module({
+  providers: [TodoService, { provide: TODO_REPO, useClass: MemoryTodoRepository }],
+})
+export class TodoModule {}
+```
+
+```go
+// Go：沒有容器、沒有裝飾器，main() 就是「組裝說明書」
+type TodoRepository interface {
+	Create(todo *Todo) error
+	FindByID(id int) (*Todo, error)
+}
+
+type todoUsecase struct{ repo TodoRepository }
+
+func NewTodoUsecase(repo TodoRepository) TodoUsecase { return &todoUsecase{repo: repo} }
+
+func (u *todoUsecase) CreateTodo(userID int, title string) (*Todo, error) {
+	if strings.TrimSpace(title) == "" {
+		return nil, errors.New("標題不能為空") // 回傳 error，不是丟例外
+	}
+	todo := &Todo{Title: title, UserID: userID, CreatedAt: time.Now()}
+	if err := u.repo.Create(todo); err != nil {
+		return nil, fmt.Errorf("建立失敗: %w", err)
+	}
+	return todo, nil
+}
+
+func main() {
+	repo := NewMemoryTodoRepository() // 想換 GORM 版？只改這一行
+	usecase := NewTodoUsecase(repo)
+	handler := NewCLIHandler(usecase)
+	_ = handler
+}
+```
+
+**心智轉換**：
+
+- **沒有 DI 容器是刻意的**。NestJS 的 `@Module` 會自動解析依賴樹；Go 習慣在 `main()` 手動組裝，依賴關係一眼看得到。專案大了可以用 Wire（第 31 課）產生組裝程式碼，但仍是編譯期產生的普通程式碼，不是執行期容器。
+- **介面不需要 injection token**。TS 的 interface 編譯後消失，Nest 才需要 `Symbol` / 字串 token；Go 的介面在執行期存在，任何滿足方法集的值都能直接傳進去。
+- **介面通常由「使用方」定義**。NestJS 常見做法是在 Repository 旁邊寫介面；Go 習慣把介面放在需要它的一方（本課放在 Domain 層），實作方甚至不用 import 它，這正是依賴反轉。
+- **業務錯誤用回傳值，不用例外**。Nest 的 Service 常 `throw new BadRequestException()`，讓框架轉成 HTTP 400；在 Go，Usecase 回傳 `error`，由 Handler 決定對應哪個 HTTP 狀態碼，Usecase 完全不碰 HTTP。
 
 ---
 

@@ -2,6 +2,8 @@
 
 > **一句話總結：** Gin 是 Go 最受歡迎的 Web 框架，幫你快速建立 RESTful API。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -323,6 +325,105 @@ authenticated.Use(middleware.JWTAuth(cfg))  // 套用 JWT 認證中介層
 v1.GET("/articles", articleHandler.GetAll)       // 取得文章列表
 v1.GET("/articles/:id", articleHandler.GetByID)  // 取得文章詳情
 ```
+
+---
+
+## 對照 TypeScript
+
+| 概念 | TypeScript（Express / Fastify） | Go（Gin） |
+|------|-----------|-----|
+| 安裝框架 | `npm install express` | `go get github.com/gin-gonic/gin` |
+| 建立 app | `const app = express()` | `r := gin.Default()`（自帶 Logger + Recovery） |
+| Handler 參數 | `(req, res, next)` 三個物件 | 一個 `c *gin.Context` 全包 |
+| 路由 | `app.get("/users/:id", fn)` | `r.GET("/users/:id", fn)` |
+| 路由參數 | `req.params.id`（`string`） | `c.Param("id")`（`string`） |
+| 查詢參數 | `req.query.page ?? "1"` | `c.DefaultQuery("page", "1")` |
+| 解析 + 驗證 body | `express.json()` + zod `schema.safeParse(req.body)` | `c.ShouldBindJSON(&req)` + `binding:"required,gt=0"` |
+| 回 JSON | `res.status(201).json(data)` | `c.JSON(201, data)` |
+| 臨時物件 | `{ message: "pong" }` | `gin.H{"message": "pong"}`（就是 `map[string]any`） |
+| 路由群組 | `const v1 = express.Router(); app.use("/api/v1", v1)` | `v1 := r.Group("/api/v1")` |
+| 啟動 | `app.listen(9090)` | `r.Run(":9090")` |
+
+```ts
+// TS（Express + zod）
+import express from "express";
+import { z } from "zod";
+
+const CreateUser = z.object({ name: z.string().min(1), age: z.number().int().gt(0) });
+
+const app = express();
+app.use(express.json());
+const v1 = express.Router();
+
+v1.get("/users/:id", (req, res) => {
+  const id = Number(req.params.id);
+  if (Number.isNaN(id)) return res.status(400).json({ error: "ID 必須是數字" });
+  const user = users.find((u) => u.id === id);
+  if (!user) return res.status(404).json({ error: "使用者不存在" });
+  res.json({ data: user });
+});
+
+v1.post("/users", (req, res) => {
+  const parsed = CreateUser.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
+  const newUser = { id: nextId++, ...parsed.data };
+  users.push(newUser);
+  res.status(201).json({ data: newUser });
+});
+
+app.use("/api/v1", v1);
+app.listen(9090);
+```
+
+```go
+// Go（Gin）
+type CreateUserRequest struct {
+	Name string `json:"name" binding:"required"`
+	Age  int    `json:"age"  binding:"required,gt=0"`
+}
+
+func main() {
+	r := gin.Default()
+	v1 := r.Group("/api/v1")
+	v1.GET("/users/:id", getUserByID)
+	v1.POST("/users", createUser)
+	r.Run(":9090")
+}
+
+func getUserByID(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ID 必須是數字"})
+		return // 一定要 return，c.JSON 不會幫你結束函式
+	}
+	for _, u := range users {
+		if u.ID == id {
+			c.JSON(http.StatusOK, gin.H{"data": u})
+			return
+		}
+	}
+	c.JSON(http.StatusNotFound, gin.H{"error": "使用者不存在"})
+}
+
+func createUser(c *gin.Context) {
+	var req CreateUserRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	newUser := User{ID: nextID, Name: req.Name, Age: req.Age}
+	nextID++
+	users = append(users, newUser)
+	c.JSON(http.StatusCreated, gin.H{"data": newUser})
+}
+```
+
+**心智轉換**：
+
+- **驗證規則寫在 struct tag，不是另一個 schema 物件**。zod 是「schema 物件 + 型別」（型別可用 `z.infer` 推出）；Gin 是一個 struct 同時當型別和驗證規則，`binding:"..."` 就是那份 schema。
+- **Handler 沒有回傳值**。Express 習慣 `return res.json(...)` 一行同時回應 + 結束；Gin 的 `c.JSON(...)` 只是寫回應，**後面要自己 `return`**，否則會繼續往下跑，甚至又寫一次回應。
+- **一個 `c` 取代 `req`、`res`、`next`**。讀請求、寫回應、`c.Next()` / `c.Abort()` 流程控制、`c.Set()` / `c.Get()` 傳值（取代 Express 的 `res.locals` / 擴充 `req.user`）都在同一個物件上。
+- **路徑參數的型別轉換要自己處理錯誤**。`Number("abc")` 是 `NaN` 不會報錯；`strconv.Atoi("abc")` 會回傳 `error`，Go 逼你當場決定怎麼處理。
 
 ---
 

@@ -55,6 +55,10 @@ import ( // import 區塊：引入需要的套件
 // type → 定義新型別的關鍵字
 // User → 型別名稱（大寫開頭 = 公開，其他套件也能使用）
 // struct → 表示這是一個結構體
+//
+// TS: 像 type User = { id: number; username: string; ... } 或 class User { ... }。
+//
+//	差別：Go 的 struct 只放資料，方法寫在外面；而且 struct 是「值」，指派時會整個複製
 type User struct {
 	ID        int       // 使用者的唯一識別碼（就像身分證字號）
 	Username  string    // 使用者帳號（就像身分證上的姓名）
@@ -86,6 +90,7 @@ type User struct {
 
 // DisplayName 回傳使用者的顯示名稱
 // 這是「值接收者」方法——只讀取資料，不修改
+// TS: class User { displayName() { return `${this.username} (${this.email})` } }。接收者 u 就是明寫的 this
 func (u User) DisplayName() string {
 	return fmt.Sprintf("%s (%s)", u.Username, u.Email) // 格式化成「帳號 (信箱)」
 }
@@ -138,6 +143,9 @@ func (u User) Summary() string {
 
 // SetEmail 修改使用者的信箱
 // (u *User) 是「指標接收者」——u 指向原始結構體
+// TS: setEmail(e: string) { this.email = e }。TS 的物件永遠是參考，所以「一定」改得到原本的；
+//
+//	Go 要寫 *User 才改得到，寫成 (u User) 改的只是副本
 func (u *User) SetEmail(newEmail string) {
 	u.Email = newEmail // 直接修改原始結構體的 Email 欄位
 }
@@ -212,6 +220,10 @@ func (a Address) FullAddress() string {
 // Employee 代表員工，「嵌套」了 User 和 Address
 // 注意：User 和 Address 沒有寫欄位名稱，這叫「匿名欄位」
 // 匿名欄位的魔法：Employee 可以直接使用 User 和 Address 的欄位和方法
+//
+// TS: 看起來像 class Employee extends User，但不是繼承！
+//
+//	Employee 不能當 User 傳給函式，也沒有 super；它只是「裡面裝了一個 User」，欄位方法被提升上來
 type Employee struct {
 	User               // 嵌套 User（匿名欄位）——Employee「擁有」User 的所有欄位和方法
 	Address            // 嵌套 Address（匿名欄位）——Employee「擁有」Address 的所有欄位和方法
@@ -239,6 +251,9 @@ type Employee struct {
 
 // NewUser 是 User 的建構函式
 // 接收必要的參數，回傳一個初始化好的 *User（User 的指標）
+// TS: constructor(id, username, email, age) { ... } 搭配 new User(...)。
+//
+//	Go 沒有 new 語法糖也沒有 constructor 關鍵字，NewUser 只是一個照慣例命名的普通函式
 func NewUser(id int, username, email string, age int) *User {
 	return &User{ // &User{...} 建立 User 並取得它的指標
 		ID:        id,         // 設定 ID
@@ -287,6 +302,10 @@ func NewEmployee(id int, name, email string, age int, city, country, dept string
 //   gorm:"index"      → GORM 用：建立資料庫索引
 
 // Article 代表部落格文章——示範結構體標籤的用法
+//
+// TS: JSON.stringify 直接用欄位名當 key，沒有內建 tag；要改名或隱藏通常寫 toJSON() 或用 class-transformer 的裝飾器。
+//
+//	Go 的 tag 是寫在型別上的字串，json / gin / gorm 等套件用 reflect 讀取
 type Article struct {
 	ID        int       `json:"id"`                       // JSON 輸出時欄位名叫 "id"（小寫）
 	Title     string    `json:"title" binding:"required"` // JSON 叫 "title"，且為必填欄位
@@ -325,6 +344,7 @@ func main() { // main 是程式的進入點
 
 	// 方式一：指定欄位名稱（★ 最推薦！★）
 	// 優點：清楚、不怕欄位順序改變、可以只填部分欄位
+	// TS: const user1: User = { id: 1, username: "alice", ... }。Go 沒寫到的欄位是零值，不是 undefined
 	user1 := User{ // 用 := 建立並賦值
 		ID:       1,                // 指定 ID
 		Username: "alice",          // 指定帳號
@@ -387,7 +407,8 @@ func main() { // main 是程式的進入點
 	fmt.Println("原始值:", testUser.Username) // 印出原始的 Username
 
 	// 嘗試用「值接收者」修改——不會成功
-	fmt.Println("\n▶ 用值接收者嘗試修改：")                    // 提示說明
+	fmt.Println("\n▶ 用值接收者嘗試修改：") // 提示說明
+	// TS: 不會出現這種情況——TS 的方法拿到的 this 永遠是同一個物件，沒有「副本」可言
 	testUser.TryChangeNameValue("modified_by_value") // 呼叫值接收者方法
 	fmt.Println("  修改後的原始值:", testUser.Username)     // 原始值沒變！還是 "original"
 
@@ -494,6 +515,7 @@ func main() { // main 是程式的進入點
 	b := User{ID: 1, Username: "alice", Email: "alice@test.com"} // 建立 User b（和 a 相同）
 	c := User{ID: 2, Username: "bob", Email: "bob@test.com"}     // 建立 User c（和 a 不同）
 
+	// TS: a === b 比的是「是不是同一個物件」，兩個內容一樣的物件也是 false；Go 的 == 是逐欄位比值
 	fmt.Println("a == b:", a == b) // true：所有欄位都一樣
 	fmt.Println("a == c:", a == c) // false：ID、Username、Email 都不同
 

@@ -41,6 +41,9 @@ import ( // 匯入需要的套件
 // ==========================================================================
 
 // User 使用者模型，對應資料庫中的 users 表
+//
+// TS: Prisma 的 model User { id Int @id @default(autoincrement()) ... } 或 TypeORM 的 @Entity() class User。
+// 差別：Prisma 從 schema「產生」TS 型別；GORM 的 struct 本身就是型別，也是 schema
 type User struct {
 	ID        uint           `gorm:"primaryKey"`                    // 主鍵，自動遞增的唯一識別碼
 	Username  string         `gorm:"uniqueIndex;size:50;not null"`  // 使用者名稱，唯一索引、最大 50 字元、不可為空
@@ -94,6 +97,8 @@ func main() { // 程式進入點
 	// 使用 SQLite，會在當前目錄建立 tutorial.db 檔案
 	// sqlite.Open("tutorial.db") 建立一個 SQLite 連線設定
 	// &gorm.Config{} 是 GORM 的設定，這裡使用預設值
+	// TS: const prisma = new PrismaClient()（連線字串寫在 .env 的 DATABASE_URL）；
+	//     TypeORM 則是 new DataSource({ type: "sqlite", database: "tutorial.db" }).initialize()
 	db, err := gorm.Open(sqlite.Open("tutorial.db"), &gorm.Config{}) // 開啟資料庫連線
 	if err != nil {                                                  // 如果連線失敗
 		log.Fatal("連接失敗:", err) // 印出錯誤並結束程式
@@ -127,6 +132,8 @@ func main() { // 程式進入點
 	fmt.Println("\n=== 自動遷移（AutoMigrate）===") // 輸出段落標題
 
 	// 傳入所有 Model 的指標，GORM 會自動建立或更新對應的資料表
+	// TS: 類似 TypeORM 的 synchronize: true 或 `prisma db push`（都是開發用）；
+	//     正式環境對應的是 `prisma migrate deploy` / TypeORM migrations，Go 這邊用 golang-migrate
 	err = db.AutoMigrate(&User{}, &Article{}) // 執行自動遷移
 	if err != nil {                           // 如果遷移失敗
 		log.Fatal("遷移失敗:", err) // 印出錯誤並結束程式
@@ -143,6 +150,8 @@ func main() { // 程式進入點
 	fmt.Println("\n=== CREATE（建立）===") // 輸出段落標題
 
 	// 建立單筆使用者
+	// TS: const alice = await prisma.user.create({ data: { username: "alice", ... } })
+	//     差別：GORM 沒有 await，而是把產生的 ID「回寫」到你傳入的 &alice；錯誤要看 result.Error
 	alice := User{Username: "alice", Email: "alice@test.com", Age: 25, Balance: 1000} // 建立 alice 的資料
 	result := db.Create(&alice)                                                       // 傳入指標，GORM 會回寫自動產生的 ID
 	fmt.Printf("建立 alice: ID=%d, 影響 %d 列\n", alice.ID, result.RowsAffected)           // 顯示結果
@@ -169,6 +178,7 @@ func main() { // 程式進入點
 	fmt.Println("\n=== READ（讀取）===") // 輸出段落標題
 
 	// 5.1 根據主鍵查詢（First）
+	// TS: const user = await prisma.user.findUnique({ where: { id } })。結果是回傳值；GORM 是「填進」你給的變數
 	var user User                                             // 宣告一個空的 User 變數來接收結果
 	db.First(&user, alice.ID)                                 // 相當於 SELECT * FROM users WHERE id = ? LIMIT 1
 	fmt.Printf("First: %s (%s)\n", user.Username, user.Email) // 印出查詢結果
@@ -189,6 +199,7 @@ func main() { // 程式進入點
 	fmt.Println("所有使用者名稱:", names)              // 印出所有名稱
 
 	// 5.5 檢查記錄是否存在
+	// TS: Prisma 找不到回傳 null（if (!user) ...）；GORM 的 First 找不到是 error，要用 errors.Is 判斷
 	var count int64                                          // 宣告計數變數
 	result = db.Where("username = ?", "dave").First(&User{}) // 查詢不存在的使用者
 	if errors.Is(result.Error, gorm.ErrRecordNotFound) {     // 判斷是否為「找不到記錄」錯誤
@@ -243,6 +254,7 @@ func main() { // 程式進入點
 		userNoPreload.Username, len(userNoPreload.Articles))
 
 	// 使用 Preload：自動載入關聯的文章
+	// TS: prisma.user.findUnique({ where: { id }, include: { articles: true } })，或 TypeORM 的 relations: ["articles"]
 	var userWithArticles User                                 // 宣告變數
 	db.Preload("Articles").First(&userWithArticles, alice.ID) // 同時查使用者和文章
 	fmt.Printf("有 Preload: %s 有 %d 篇文章\n",                    // 文章數量會正確顯示
@@ -265,6 +277,8 @@ func main() { // 程式進入點
 	db.Model(&User{}).Where("id = ?", bob.ID).Update("age", 31) // 只更新 bob 的年齡
 
 	// 8.3 Updates：更新多個欄位（用 map）
+	// TS: prisma.user.update({ where: { id }, data: { age: 29, email: "..." } })
+	//     差別：GORM 用 struct 更新時會跳過零值（0、""），想更新成零值要用 map 或 Update
 	db.Model(&User{}).Where("id = ?", carol.ID).Updates(map[string]interface{}{ // 用 map 指定多個欄位
 		"age":   29,                   // 更新年齡
 		"email": "carol.new@test.com", // 更新信箱
@@ -281,6 +295,7 @@ func main() { // 程式進入點
 	fmt.Println("\n=== DELETE（刪除）===") // 輸出段落標題
 
 	// 9.1 軟刪除（因為 Article 有 DeletedAt 欄位）
+	// TS: TypeORM 的 @DeleteDateColumn + repo.softDelete(id)，查已刪除的用 withDeleted: true（≈ Unscoped）；Prisma 沒有內建軟刪除
 	db.Delete(&Article{}, articles[2].ID)     // 軟刪除第三篇文章（只標記 deleted_at）
 	fmt.Println("已軟刪除文章:", articles[2].Title) // 提示已刪除
 
@@ -326,6 +341,8 @@ func main() { // 程式進入點
 	// 10.1 成功的交易：Alice 轉 200 元給 Bob
 	transferAmount := 200.0 // 轉帳金額
 
+	// TS: await prisma.$transaction(async (tx) => { ... })，throw 就 rollback。
+	//     Go 不用例外：callback 回傳 error 就 rollback，回傳 nil 就 commit；裡面一定要用 tx 不能用 db
 	err = db.Transaction(func(tx *gorm.DB) error { // 開始交易，tx 是交易專用的資料庫連線
 		// 步驟 1：扣除 Alice 的餘額
 		if err := tx.Model(&User{}).Where("id = ?", alice.ID). // 找到 alice

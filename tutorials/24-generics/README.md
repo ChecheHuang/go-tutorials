@@ -2,6 +2,8 @@
 
 > **一句話總結**：泛型讓你寫一個函式或資料結構，能同時處理多種型別，不用再靠 `interface{}` 和型別斷言。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -582,6 +584,76 @@ func FindByID[T any](db *gorm.DB, id uint) (*T, error) {
 article, err := FindByID[domain.Article](db, 42)
 user, err := FindByID[domain.User](db, 1)
 ```
+
+## 對照 TypeScript
+
+| 概念 | TypeScript | Go |
+|------|-----------|-----|
+| 宣告型別參數 | `function first<T>(xs: T[]): T` | `func First[T any](xs []T) T`（方括號，而且**一定要寫約束**，沒條件就寫 `any`） |
+| 約束 | `T extends { id: number }`（描述**形狀**） | `T comparable`、`T cmp.Ordered`、`T interface{ ~int \| ~float64 }`（描述**方法或型別集合**） |
+| 能用哪些運算子 | `number` 本來就能 `+` `<`，不需要特別約束 | `+`、`<`、`==` 都要靠約束允許（`Number`、`cmp.Ordered`、`comparable`） |
+| 多個型別參數 | `<T, U>` | `[T, U any]` / `[K comparable, V any]` |
+| 型別推斷 | `first([1, 2])` → `T = number` | `First([]int{1, 2})` → `T = int` |
+| 泛型 class / struct 的方法 | 方法可以再有自己的型別參數：`map<U>(fn: (t: T) => U)` | **方法不能有自己的型別參數**，只能用 type 上的 `T` |
+| 條件型別、`keyof`、mapped types | 有（`T extends U ? X : Y`、`Partial<T>`…） | **都沒有**，Go 泛型只做「參數化型別」 |
+| 執行期 | 型別完全**擦除**，執行時不知道 `T` 是什麼 | 編譯期實例化，可以 `var zero T` 拿到零值、`%T` 印出實際型別 |
+| `map` / `filter` / `reduce` | 陣列內建方法，可以鏈式 `.map().filter()` | 自己寫泛型函式（或用 `samber/lo`），只能**巢狀呼叫** |
+
+```ts
+// TS：泛型 + 約束 + 方法鏈
+function max<T extends number | string>(a: T, b: T): T {
+  return a > b ? a : b;
+}
+
+class Stack<T> {
+  private items: T[] = [];
+  push(item: T) { this.items.push(item); }
+  pop(): T | undefined { return this.items.pop(); } // 空的時候給 undefined
+}
+
+const total = [1, 2, 3, 4, 5]
+  .map((n) => n * n)
+  .filter((n) => n > 5)
+  .reduce((acc, n) => acc + n, 0); // 50
+
+type Nullable<T> = { [K in keyof T]: T[K] | null }; // mapped type：Go 做不到
+```
+
+```go
+// Go：約束決定能用哪些運算子；沒有方法鏈
+func Max[T cmp.Ordered](a, b T) T {
+	if a > b { // 能用 > 是因為 cmp.Ordered 允許
+		return a
+	}
+	return b
+}
+
+type Stack[T any] struct{ items []T }
+
+func (s *Stack[T]) Push(item T) { s.items = append(s.items, item) }
+func (s *Stack[T]) Pop() (T, bool) { // 空的時候給「零值 + false」，沒有 undefined
+	if len(s.items) == 0 {
+		var zero T
+		return zero, false
+	}
+	item := s.items[len(s.items)-1]
+	s.items = s.items[:len(s.items)-1]
+	return item, true
+}
+
+// func (s *Stack[T]) Map[U any](...)  // ❌ 編譯錯誤：方法不能有自己的型別參數
+total := Reduce(
+	Filter(Map(nums, func(n int) int { return n * n }), func(n int) bool { return n > 5 }),
+	0, func(acc, n int) int { return acc + n },
+)
+```
+
+**心智轉換**：
+
+- **Go 泛型刻意比 TS 簡單很多**。沒有條件型別、`keyof`、mapped types、`infer`，也沒有 `Partial<T>` 這種「型別體操」。在 TS 用型別運算解決的問題，Go 通常改用介面、程式碼產生或乾脆寫具體型別。
+- **約束不只描述「形狀」，還決定「能用哪些運算子」**。TS 裡 `T extends number` 自然就能 `+`；Go 的 `T any` 連 `==` 都不能用，要 `comparable` 才行，要 `<` 就要 `cmp.Ordered`。`~int` 這種「底層型別」概念在 TS 也沒有對應。
+- **方法不能有型別參數，所以沒有流暢的 `.map().filter()` 鏈**。這是 TS 開發者最常撞牆的地方：`Stack[T]` 的方法可以用 `T`，但不能再宣告新的 `U`。需要轉換型別的操作要寫成頂層函式 `Map[T, U any](...)`。
+- **型別在執行期還在**。TS 的泛型編譯完就消失，所以你沒辦法 `new T()`；Go 可以直接 `var zero T` 取得零值，這也是 `Pop()` 回傳 `(T, bool)` 而不是 `T | undefined` 的原因。
 
 ## FAQ
 

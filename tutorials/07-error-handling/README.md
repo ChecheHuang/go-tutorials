@@ -2,6 +2,8 @@
 
 > **一句話總結**：在 Go 中，錯誤是正常的回傳值，不是例外（exception）—— 就像餐廳跟你說「牛排賣完了」一樣自然。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -286,6 +288,83 @@ func (h *userHandler) GetUser(c *gin.Context) {
     c.JSON(http.StatusOK, user)
 }
 ```
+
+## 對照 TypeScript
+
+| 概念 | TypeScript | Go |
+|------|-----------|-----|
+| 表示失敗 | `throw new Error("...")` | `return ..., errors.New("...")` |
+| 處理失敗 | `try { ... } catch (e) { ... }` | `if err != nil { ... }` |
+| 簽名看得出會失敗嗎 | **看不出來**（沒有 checked exception） | 看得出來：回傳值裡有 `error` |
+| catch 到的型別 | `unknown`（strict 模式），要自己收窄 | 永遠是 `error` 介面 |
+| 自訂錯誤 | `class ValidationError extends Error { field: string }` | `type ValidationError struct{ Field string }` + `Error() string` |
+| 判斷錯誤種類 | `e instanceof ValidationError` | `errors.As(err, &valErr)` |
+| 比對特定錯誤 | 比 `e.message` 或自訂 `code` 欄位 | `errors.Is(err, ErrNotFound)` |
+| 包裝錯誤 | `new Error("取得失敗", { cause: err })`（ES2022） | `fmt.Errorf("取得失敗: %w", err)` |
+| 取出內層錯誤 | `e.cause` | `errors.Unwrap(err)` |
+| 非同步錯誤 | `Promise` reject、`await` 搭配 `try/catch` | 跟同步一樣，就是回傳值 |
+| 程式崩潰級錯誤 | 未捕捉的例外 / `process.exit(1)` | `panic`，可在 `defer` 裡 `recover` |
+
+```ts
+// TS：用例外，錯誤沿著呼叫堆疊「自動」往上飛
+class ValidationError extends Error {
+  constructor(public field: string, message: string) { super(message); }
+}
+
+function validateAge(age: number): void {
+  if (age < 0) throw new ValidationError("age", "年齡不能為負數");
+}
+
+function register(age: number) {
+  try {
+    validateAge(age);
+  } catch (e) {
+    throw new Error("註冊失敗", { cause: e });   // 包裝
+  }
+}
+
+try {
+  register(-5);
+} catch (e) {
+  if (e instanceof Error && e.cause instanceof ValidationError) {
+    console.log("出錯欄位:", e.cause.field);
+  }
+}
+```
+
+```go
+// Go：錯誤是回傳值，每一層自己決定要處理還是包裝往上傳
+type ValidationError struct{ Field, Message string }
+
+func (e *ValidationError) Error() string { return e.Field + ": " + e.Message }
+
+func validateAge(age int) error {
+	if age < 0 {
+		return &ValidationError{Field: "age", Message: "年齡不能為負數"}
+	}
+	return nil
+}
+
+func register(age int) error {
+	if err := validateAge(age); err != nil {
+		return fmt.Errorf("註冊失敗: %w", err) // 包裝
+	}
+	return nil
+}
+
+err := register(-5)
+var valErr *ValidationError
+if errors.As(err, &valErr) { // 自動穿透所有包裝層，不用自己一層層 .cause
+	fmt.Println("出錯欄位:", valErr.Field)
+}
+```
+
+**心智轉換**：
+
+- **錯誤不會自己往上飛**。TS 沒 catch 的例外會一路冒泡到最上層；Go 的 error 如果你沒 `return err`，它就**停在那裡被吞掉**了。所以 Go 用 linter（如 `errcheck`）抓「沒處理的 error」。
+- **`errors.Is` / `errors.As` 會自動走完整條鏈**。TS 的 `cause` 要自己一層一層 `e.cause.cause` 找；Go 的這兩個函式會幫你穿透所有 `%w` 包裝。
+- **不要把 `panic` 當 `throw` 用**。TS 習慣「出錯就丟」；Go 的 `panic` 只留給「程式根本不該走到這裡」的情況，一般錯誤一律回傳 `error`。
+- **沒有 `async` 的特殊規則**。TS 要記得 `await` 才 catch 得到、`Promise.all` 會怎麼 reject；Go 的 goroutine 錯誤一樣是回傳值（透過 channel 或 `errgroup`），規則只有一套。
 
 ## 常見問題 (FAQ)
 

@@ -7,6 +7,9 @@ server:
 database:
   dsn: "ticket.db"
 
+wal:
+  path: "ticket.wal"
+
 redis:
   addr: "localhost:6379"
   password: ""

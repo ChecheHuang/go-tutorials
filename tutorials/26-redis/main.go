@@ -34,7 +34,7 @@
 //   B. Upstash：https://upstash.com 免費申請，設定 REDIS_URL 環境變數
 //   C. 本地安裝：brew install redis（Mac）/ apt install redis-server（Linux）
 //
-// 執行方式：go run ./tutorials/20-redis
+// 執行方式：go run ./tutorials/26-redis
 // ==========================================================================
 
 package main // 宣告這是 main 套件
@@ -56,6 +56,7 @@ import ( // 匯入所有需要的套件
 // ctx 是所有 Redis 操作都需要的 Context
 // 在這個教學中我們用一個簡單的 Background Context
 // 在真實專案中，應該用 HTTP 請求的 Context（帶有超時和取消功能）
+// TS: ioredis 的指令不需要傳 context；go-redis 每個指令第一個參數都是 ctx，用來控制超時與取消
 var ctx = context.Background() // 建立一個永不取消的 root Context
 
 // ==========================================================================
@@ -89,6 +90,7 @@ func connectRedis() *redis.Client { // 回傳 redis.Client 指標
 		panic(fmt.Sprintf("Redis URL 格式錯誤: %v", err)) // 直接 panic（設定錯誤是不可恢復的）
 	}
 
+	// TS: const redis = new Redis(url)（ioredis）。差別：go-redis 內建連線池，一個 client 可給所有 goroutine 共用
 	client := redis.NewClient(opt) // 建立 Redis 客戶端（還沒有真正連線）
 
 	// Ping 測試連線是否成功
@@ -122,6 +124,7 @@ func demonstrateBasicOps(client *redis.Client) { // 接受 Redis 客戶端
 	// client.Set(ctx, key, value, expiration)
 	// expiration = 0 表示永不過期
 	// expiration > 0 表示幾秒後自動刪除
+	// TS: await redis.set("greeting", "你好", "EX", 300)。go-redis 直接吃 time.Duration，不用換算成秒
 	err := client.Set(ctx, "greeting", "你好，Redis！", 5*time.Minute).Err() // 儲存，5 分鐘後過期
 	if err != nil {                                                      // 如果操作失敗
 		fmt.Printf("SET 失敗: %v\n", err) // 印出錯誤
@@ -132,6 +135,7 @@ func demonstrateBasicOps(client *redis.Client) { // 接受 Redis 客戶端
 	// ---- GET：取得資料 ----
 	// .Result() 回傳兩個值：資料值 和 錯誤
 	// 特別注意：如果 key 不存在，err 是 redis.Nil（不是一般的錯誤）
+	// TS: const val = await redis.get("greeting") —— 不存在時是 null；Go 則是回傳 redis.Nil 這個「錯誤」，要先判斷它
 	val, err := client.Get(ctx, "greeting").Result() // 取得 greeting 的值
 	if err == redis.Nil {                            // 如果 key 不存在
 		fmt.Println("greeting 不存在") // 印出提示
@@ -209,6 +213,7 @@ func getUser(client *redis.Client, userID int) (*CachedUser, error) { // 回傳�
 		return &user, nil                                          // 直接回傳快取的資料
 	}
 
+	// TS: ioredis 連線失敗會讓 await 丟例外，要 try/catch；Go 是同一個 err 變數，用「是不是 redis.Nil」區分 Miss 和真錯誤
 	if err != redis.Nil { // 不是「key 不存在」的錯誤，而是連線等其他問題
 		return nil, fmt.Errorf("Redis 錯誤: %w", err) // 回傳錯誤
 	}
@@ -218,6 +223,7 @@ func getUser(client *redis.Client, userID int) (*CachedUser, error) { // 回傳�
 	user := simulateDBQuery(userID)                                 // 查詢資料庫（慢！）
 
 	// 步驟 3：把資料庫結果存入 Redis 快取（下次就快了）
+	// TS: JSON.stringify(user)。Go 的 json.Marshal 回傳 []byte（還可能有 error），go-redis 可以直接存 []byte
 	jsonData, _ := json.Marshal(user)                          // 把 struct 轉成 JSON 字串
 	client.Set(ctx, cacheKey, jsonData, 5*time.Minute)         // 存入 Redis，5 分鐘後自動過期
 	fmt.Printf("  [Redis] 已將 user:%d 存入快取（5 分鐘後過期）\n", userID) // 印出存入訊息
@@ -353,6 +359,7 @@ func checkRateLimit(client *redis.Client, userID int, maxRequests int) (bool, in
 
 	// INCR：計數器加 1，並取得加 1 後的值
 	// 如果 key 不存在，INCR 會自動建立並設為 0，然後加 1 = 1
+	// TS: const count = await redis.incr(key)（number）。go-redis 回傳 int64，要跟 int 比較時記得轉型
 	count, err := client.Incr(ctx, key).Result() // 計數 +1
 	if err != nil {                              // 如果操作失敗
 		return false, 0, err // 回傳錯誤
@@ -440,6 +447,8 @@ func demonstrateLeaderboard(client *redis.Client) { // 接受 Redis 客戶端
 	fmt.Println("\n--- 排行榜前 3 名 ---") // 小標題
 
 	// ZRevRangeWithScores：從高分到低分排列，取第 0 到第 2 名（共 3 名）
+	// TS: await redis.zrevrange(key, 0, 2, "WITHSCORES") 回傳扁平字串陣列 ["Bob","5000",...]，要自己配對再 Number()；
+	// go-redis 直接給 []redis.Z{Score, Member}
 	top3, _ := client.ZRevRangeWithScores(ctx, leaderboardKey, 0, 2).Result() // 取前 3 名
 	for i, z := range top3 {                                                  // 走訪前 3 名
 		fmt.Printf("  第 %d 名：%s（%.0f 分）\n", i+1, z.Member, z.Score) // 印出排名、名稱、分數
@@ -525,7 +534,7 @@ func demonstrateCounter(client *redis.Client) { // 接受 Redis 客戶端
 
 func main() { // 程式進入點
 	fmt.Println("==========================================") // 分隔線
-	fmt.Println(" 第二十課：Redis 快取")                             // 標題
+	fmt.Println(" 第二十六課：Redis 快取")                            // 標題
 	fmt.Println("==========================================") // 分隔線
 	fmt.Println()                                             // 空行
 

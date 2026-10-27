@@ -2,6 +2,8 @@
 
 > **一句話總結**：100 萬人排隊中 Redis crash，系統不能停——這就是高可用。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -438,6 +440,65 @@ min-replicas-max-lag 10     # Replica 延遲超過 10 秒算離線
 
 ---
 
+## 對照 TypeScript
+
+**高可用的大部分內容跟語言無關，Node 做法相同**：Redis Sentinel / Cluster、PostgreSQL 主從複製、CDN / WAF / Waiting Room、腦裂與 quorum，都是基礎設施層的事。應用程式這一層要做的，是「用對 client 設定」和「寫好降級邏輯」：
+
+| 面向 | Node | Go |
+|------|-----------|-----|
+| 連 Redis Sentinel | ioredis：`new Redis({ sentinels: [...], name: 'mymaster' })` | go-redis：`redis.NewFailoverClient(&redis.FailoverOptions{ MasterName, SentinelAddrs })` |
+| 連 Redis Cluster | `new Redis.Cluster([{ host, port }])` | `redis.NewClusterClient(&redis.ClusterOptions{ Addrs })` |
+| DB 讀寫分離 | Prisma `@prisma/extension-read-replicas`、TypeORM `replication: { master, slaves }` | 自己寫 `DBRouter`（本課）、GORM `dbresolver` 插件 |
+| Redis 佇列掛了切 DB | BullMQ（Redis）→ pg-boss（PostgreSQL）自己寫切換 | 自己寫 `QueueLayer`（本課）或換成 DB-based queue |
+| Rate Limiter | `express-rate-limit`、`rate-limiter-flexible`（可接 Redis） | `golang.org/x/time/rate`、Redis + Lua |
+| 健康檢查端點 | Express 路由手寫、`@godaddy/terminus` | Gin / net/http 路由手寫 |
+| 共享狀態的保護 | 單執行緒內不用鎖 | `sync.RWMutex`（本課 `ReplicatedStore`） |
+
+```ts
+// TS：Redis 讀取失敗就降級到 DB
+import Redis from 'ioredis';
+import { Pool } from 'pg';
+
+const redis = new Redis({ sentinels: [{ host: 'sentinel-1', port: 26379 }], name: 'mymaster' });
+const db = new Pool();
+
+async function getTicketCount(eventId: string): Promise<number> {
+  try {
+    const v = await redis.get(`ticket:count:${eventId}`);
+    if (v !== null) return Number(v);
+  } catch (err) {
+    console.warn('Redis unavailable, falling back to DB', err);
+  }
+  const { rows } = await db.query(
+    "SELECT COUNT(*)::int AS n FROM tickets WHERE event_id = $1 AND status = 'available'", [eventId]);
+  return rows[0].n;
+}
+```
+
+```go
+// Go：同一件事
+rdb := redis.NewFailoverClient(&redis.FailoverOptions{
+	MasterName:    "mymaster",
+	SentinelAddrs: []string{"sentinel-1:26379"},
+})
+
+func GetTicketCount(ctx context.Context, eventID string) (int, error) {
+	if n, err := rdb.Get(ctx, "ticket:count:"+eventID).Int(); err == nil {
+		return n, nil
+	}
+	var n int
+	err := db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM tickets WHERE event_id = $1 AND status = 'available'", eventID).Scan(&n)
+	return n, err
+}
+```
+
+**心智轉換**：
+
+- **Failover 時兩邊的 client 都會短暫報錯**。ioredis 和 go-redis 都會自動向 Sentinel 問新的 Primary，但切換那幾秒內的請求會失敗或排隊——降級和重試邏輯還是要自己寫，不要以為「設了 Sentinel 就不會錯」。
+- **錯誤處理風格不同，降級邏輯一樣**。Node 用 `try/catch` 包住 `await`；Go 檢查 `err != nil`。注意 Go 的 `redis.Nil`（key 不存在）也是一個 error，要跟「Redis 掛了」區分；ioredis 則是回傳 `null`。
+- **Node 單執行緒不需要 `sync.RWMutex`**，但多個 Pod 之間的共享狀態（佇列、庫存、主從角色）一樣要靠 Redis / DB，這部分兩邊完全相同。
+
 ## FAQ
 
 ### Q1：99.9% 和 99.99% 差很多嗎？
@@ -474,4 +535,4 @@ min-replicas-max-lag 10     # Replica 延遲超過 10 秒算離線
 
 ## 下一課預告
 
-**第四十二課：系統回顧** — 回顧整個搶票系統的架構演進，從單體到微服務、從單機到高可用。
+**第四十二課：分散式一致性（Distributed Consistency）** — CAP 定理、Inventory Token、分散式鎖與 fencing token、樂觀鎖 vs 悲觀鎖、2PC vs Saga。

@@ -35,6 +35,7 @@ type User struct {
 	// json:"id" → 轉成 JSON 時，欄位名稱是 "id"（而不是 Go 的 "ID"）
 	// Go 慣例用大寫開頭（PascalCase），但 JSON 慣例用小寫（camelCase 或 snake_case）
 	ID int `json:"id"`
+	// TS: TS 物件的 key 就是屬性名，不需要額外標註；想改名要手動 mapping 或用 class-transformer 的 @Expose({ name })
 
 	// json:"username" → JSON 欄位名稱是 "username"
 	Username string `json:"username"`
@@ -46,11 +47,14 @@ type User struct {
 	// 這是安全的關鍵！密碼絕對不能傳給前端
 	// 即使你不小心把整個 User 結構體回傳，密碼也不會洩漏
 	Password string `json:"-"`
+	// TS: 類似 class-transformer 的 @Exclude()，但那要呼叫 instanceToPlain 才生效；
+	//     Go 的 json:"-" 對每一次 Marshal / Unmarshal 都有效，而且是雙向的
 
 	// json:"age,omitempty" → 如果 age 是零值（0），這個欄位不會出現在 JSON 中
 	// omitempty 的意思是「如果是空的就省略」
 	// 零值定義：數字是 0、字串是 ""、布林是 false、指標是 nil
 	Age int `json:"age,omitempty"`
+	// TS: age?: number，JSON.stringify 只略過 undefined；Go 的 omitempty 連 0、""、false 都會略過
 
 	// json:"nickname,omitempty" → 如果 nickname 是空字串，就不會出現在 JSON 中
 	Nickname string `json:"nickname,omitempty"`
@@ -70,6 +74,8 @@ type CreateUserRequest struct {
 	//   min=3    → 字串最短 3 個字元
 	//   max=50   → 字串最長 50 個字元
 	Username string `json:"username" binding:"required,min=3,max=50"`
+	// TS: @IsString() @MinLength(3) @MaxLength(50) username: string（class-validator）或 z.string().min(3).max(50)（zod）
+	//     差別：tag 只是字串，打錯規則名稱編譯器不會發現，要到執行期才會出錯
 
 	// binding:"required,email" 的意思是：
 	//   required → 必填
@@ -105,6 +111,7 @@ type Article struct {
 	//   not null → 不可為空（插入資料時一定要有值）
 	//   分號 ; 用來分隔多個 gorm 設定
 	Title string `json:"title" gorm:"size:200;not null"`
+	// TS: TypeORM 的 @Column({ length: 200, nullable: false }) title: string
 
 	// gorm:"type:text" → 資料庫欄位型別是 TEXT（可以存很長的文字）
 	// TEXT vs VARCHAR：VARCHAR 有長度限制，TEXT 沒有（適合存文章內容）
@@ -127,6 +134,7 @@ type Article struct {
 type RegisterRequest struct {
 	// example:"newuser" → Swagger 文件中會顯示 "newuser" 作為範例
 	Username string `json:"username" binding:"required,min=3,max=50" example:"newuser"`
+	// TS: NestJS 的 @ApiProperty({ example: "newuser" })
 
 	// example:"newuser@example.com" → Swagger 文件中會顯示這個範例 Email
 	Email string `json:"email" binding:"required,email" example:"newuser@example.com"`
@@ -181,6 +189,7 @@ func main() {
 
 	// json.Marshal(值) → 把結構體轉成 JSON 位元組切片（[]byte）
 	// 回傳兩個值：JSON 位元組和 error
+	// TS: const json = JSON.stringify(user)。差別：Go 回傳 []byte 和 error 兩個值，不是直接回傳字串
 	jsonBytes, err := json.Marshal(user) // 序列化 user 結構體
 	if err != nil {                      // 如果序列化失敗
 		fmt.Println("序列化錯誤:", err) // 印出錯誤訊息
@@ -195,6 +204,7 @@ func main() {
 
 	// json.MarshalIndent(值, 前綴, 縮排) → 產生格式化（好看）的 JSON
 	// 第二個參數是每行前綴（通常空字串），第三個參數是縮排字串
+	// TS: JSON.stringify(user, null, 2)
 	prettyJSON, err := json.MarshalIndent(user, "", "  ") // 用兩個空格縮排
 	if err != nil {                                       // 如果序列化失敗
 		fmt.Println("格式化序列化錯誤:", err) // 印出錯誤
@@ -221,6 +231,8 @@ func main() {
 		"password": "hacker_attempt"
 	}` // 原始 JSON 字串（使用反引號包住，可以跨行）
 
+	// TS: const user2 = JSON.parse(jsonStr) as User → password 會原封不動地留在物件上，as 也不做任何檢查
+	//     Go 照 struct 解碼：json:"-" 的欄位被忽略、型別不符會回傳 error
 	var user2 User                                // 宣告一個空的 User 結構體
 	err = json.Unmarshal([]byte(jsonStr), &user2) // 把 JSON 字串解析到 user2 中
 	// []byte(jsonStr) → 把字串轉成位元組切片（Unmarshal 需要 []byte）
@@ -351,6 +363,8 @@ func main() {
 	// 如果你不知道 JSON 長什麼樣，可以解析到 map 裡
 	fmt.Println("=== 示範 7：JSON → map ===") // 印出標題
 
+	// TS: const result: Record<string, unknown> = JSON.parse(unknownJSON)。
+	//     差別：TS 數字都是 number；Go 解進 interface{} 時，95 和 95.5 一律變成 float64
 	unknownJSON := `{"name": "Alice", "score": 95.5, "active": true}` // 不確定結構的 JSON
 	var result map[string]interface{}                                 // 宣告一個 map 來接收
 	err = json.Unmarshal([]byte(unknownJSON), &result)                // 解析 JSON 到 map

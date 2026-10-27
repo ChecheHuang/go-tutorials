@@ -33,6 +33,7 @@
 // ============================================================
 
 package main // 每個可執行程式都必須屬於 main 套件
+// TS: 沒有對應的宣告。TS 是「一個檔案一個模組」；Go 是「一個資料夾一個套件」，同資料夾的檔案都要寫同一個 package 名
 
 // ============================================================
 // import 語句：告訴 Go「我需要用哪些工具箱」
@@ -56,6 +57,9 @@ package main // 每個可執行程式都必須屬於 main 套件
 //   第二組：自己專案的套件（blog-api/internal/domain ...）
 //   第三組：第三方套件（github.com/gin-gonic/gin ...）
 // ============================================================
+// TS: import { format } from "node:util" 這種具名匯入在 Go 不存在，Go 只能匯入整個套件，再用 fmt.Println 呼叫。
+//
+//	而且匯入了沒用到，TS 頂多 lint 警告，Go 會直接編譯失敗
 import ( // 群組匯入：把所有需要的套件放在括號裡
 	"fmt"     // fmt = format，用來格式化輸出（印東西到螢幕上）
 	"math"    // math = 數學運算工具箱（圓周率、平方根、四捨五入等）
@@ -81,6 +85,9 @@ import ( // 群組匯入：把所有需要的套件放在括號裡
 
 // BlogPost 是一個公開的結構體（大寫開頭 B）
 // 任何匯入這個套件的程式碼都能使用 BlogPost
+// TS: export class BlogPost { title; content; author; #views = 0 }。
+//
+//	Go 不寫 export / private，看第一個字母大小寫；而且 Go 的「私有」是整個套件內都看得到，不只是這個型別內部
 type BlogPost struct { // 定義一個部落格文章的結構體
 	Title   string // Title 大寫開頭 → 公開欄位，外部可以讀寫
 	Content string // Content 大寫開頭 → 公開欄位
@@ -113,6 +120,7 @@ func (p BlogPost) GetViews() int { // 值接收者：只需要讀取，不需要
 
 // formatForDisplay 是私有的函式（小寫開頭 f）
 // 只有這個套件內部能呼叫（在這裡就是 main 套件）
+// TS: 等同沒寫 export 的 function formatForDisplay(...)，只是 Go 用小寫字母表示
 func formatForDisplay(post BlogPost) string { // 格式化文章資訊為顯示用字串
 	return fmt.Sprintf("[%s] %s（作者：%s，瀏覽：%d 次）", // 用 Sprintf 格式化字串
 		post.Title,      // 文章標題
@@ -156,7 +164,7 @@ func main() { // main 函式：程式的起點
 	version := 1.26                                   // 定義一個浮點數變數
 	fmt.Println("Println:", name)                     // Println = Print Line，印完會換行
 	fmt.Printf("Printf: %s 版本 %.2f\n", name, version) // Printf = Print Format，用佔位符格式化
-	result := fmt.Sprintf("Sprintf: 歡迎使用 %s", name)   // Sprintf = String Printf，格式化後回傳字串（不印出）
+	result := fmt.Sprintf("Sprintf: 歡迎使用 %s", name)   // Sprintf = String Printf，格式化後回傳字串（不印出）（TS: `Sprintf: 歡迎使用 ${name}`）
 	fmt.Println(result)                               // 印出 Sprintf 的結果
 
 	// 常用的格式化佔位符：
@@ -186,7 +194,8 @@ func main() { // main 函式：程式的起點
 	fmt.Println("取代:        ", strings.ReplaceAll(title, "Go", "Golang")) // ReplaceAll：取代所有符合的子字串
 
 	// Split：用指定的分隔符把字串切成切片（slice）
-	tags := "go,web,api,blog"           // 用逗號分隔的標籤字串
+	tags := "go,web,api,blog" // 用逗號分隔的標籤字串
+	// TS: tags.split(",") / tagList.join(" | ")。TS 是字串和陣列自己的方法，Go 是 strings 套件的函式
 	tagList := strings.Split(tags, ",") // 用逗號切割，得到字串切片
 	fmt.Println("分割標籤:    ", tagList)   // 印出切割後的結果：[go web api blog]
 
@@ -209,7 +218,8 @@ func main() { // main 函式：程式的起點
 	fmt.Println("--- 4. strconv 套件：型別轉換 ---") // 印出區段標題
 
 	// 字串轉整數：Atoi = ASCII to Integer
-	pageStr := "42"                       // 模擬從 URL 參數取得的頁碼（字串）
+	pageStr := "42" // 模擬從 URL 參數取得的頁碼（字串）
+	// TS: Number("42") 或 parseInt("42", 10)，失敗時得到 NaN 而不是錯誤；Go 的 Atoi 會明確回傳 error
 	pageNum, err := strconv.Atoi(pageStr) // Atoi 回傳兩個值：轉換結果和錯誤
 	if err != nil {                       // 如果轉換失敗（例如 "abc" 無法轉成數字）
 		fmt.Println("轉換失敗:", err) // 印出錯誤訊息
@@ -256,6 +266,7 @@ func main() { // main 函式：程式的起點
 	// Go 不用 YYYY-MM-DD，而是用一個「參考時間」：
 	//   2006-01-02 15:04:05
 	//   （這是 Go 的誕生時刻，你只需要記住這個數字）
+	// TS: 原生 Date 沒有格式字串，常用 dayjs(now).format("YYYY-MM-DD HH:mm:ss")；Go 用參考時間 2006-01-02 15:04:05 當格式
 	formatted := now.Format("2006-01-02 15:04:05") // 用參考時間的格式來格式化
 	fmt.Println("格式化:  ", formatted)               // 印出格式化後的時間字串
 
@@ -289,7 +300,7 @@ func main() { // main 函式：程式的起點
 
 	fmt.Printf("圓周率 π = %.10f\n", math.Pi)             // math.Pi：圓周率常數
 	fmt.Printf("自然對數 e = %.10f\n", math.E)             // math.E：自然對數的底數
-	fmt.Printf("√16 = %.0f\n", math.Sqrt(16))          // Sqrt：平方根，√16 = 4
+	fmt.Printf("√16 = %.0f\n", math.Sqrt(16))          // Sqrt：平方根，√16 = 4（TS: Math.sqrt(16)，Go 的 math 是要 import 的套件）
 	fmt.Printf("2³ = %.0f\n", math.Pow(2, 3))          // Pow：次方運算，2 的 3 次方 = 8
 	fmt.Printf("|-7| = %.0f\n", math.Abs(-7))          // Abs：絕對值，|-7| = 7
 	fmt.Printf("ceil(3.2) = %.0f\n", math.Ceil(3.2))   // Ceil：無條件進位，3.2 → 4
@@ -311,6 +322,7 @@ func main() { // main 函式：程式的起點
 	//   "blog-api/pkg/config"          → 部落格專案的設定套件
 	//
 	// 第三方套件：用完整的 URL 路徑
+	//   TS: import express from "express"（從 node_modules 找）；Go 直接用網址當路徑，下載到全域快取
 	//   "github.com/gin-gonic/gin"     → Gin 網頁框架
 	//   "gorm.io/gorm"                 → GORM 資料庫 ORM
 	//   "github.com/golang-jwt/jwt/v5" → JWT 驗證套件

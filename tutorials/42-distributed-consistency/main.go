@@ -13,7 +13,7 @@
 //   5. Distributed Lock — 正確使用分散式鎖
 //
 // 執行方式：
-//   go run ./tutorials/40-distributed-consistency/
+//   go run ./tutorials/42-distributed-consistency/
 // ==========================================================================
 
 package main
@@ -53,6 +53,8 @@ func NewTokenBucket(total int) *TokenBucket {
 
 // Acquire 嘗試獲取 token（原子操作，並發安全）
 func (b *TokenBucket) Acquire(userID string) (string, bool) {
+	// TS: 單一 Node process 裡這段是同步程式碼，不會被打斷，不用鎖；Go 多個 goroutine 會同時進來，所以要 Mutex。
+	//     跨 Pod 時兩邊都要改成 Redis（例如 DECR 或 Lua）來發 token。
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -110,6 +112,9 @@ func NewDistributedLock() *DistributedLock {
 }
 
 // TryLock 嘗試加鎖（等同 Redis SET key owner EX ttl NX）
+// TS: const ok = (await redis.set(key, owner, 'PX', ttlMs, 'NX')) === 'OK'（ioredis）。
+//
+//	Go 版是 ok, err := rdb.SetNX(ctx, key, owner, ttl).Result()；ttl 用 time.Duration，不是毫秒數字。
 func (d *DistributedLock) TryLock(key, owner string, ttl time.Duration) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -131,6 +136,7 @@ func (d *DistributedLock) Unlock(key, owner string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	// TS: 真實 Redis 上「比對 owner 再刪」要用 Lua 一次做完（redis.eval），兩邊都一樣；分開 GET + DEL 會有空檔
 	info, exists := d.locks[key]
 	if !exists || info.owner != owner {
 		return false // 不是你的鎖，不能釋放
@@ -178,6 +184,7 @@ func (l *EventLog) Reconcile() []string {
 	defer l.mu.Unlock()
 
 	// 收集每個訂單的服務狀態
+	// TS: const orderServices = new Map<string, Set<string>>()。Go 的巢狀 map 內層要自己 make，讀不存在的 key 會得到 nil
 	orderServices := make(map[string]map[string]bool)
 	for _, e := range l.events {
 		if orderServices[e.OrderID] == nil {
@@ -241,6 +248,8 @@ func main() {
 	bucket := NewTokenBucket(5) // 只有 5 張票
 
 	fmt.Println("  只有 5 張票，10 個人同時搶：")
+	// TS: 像 await Promise.all(users.map(u => tryAcquire(u)))。差別：Promise.all 在單執行緒上輪流跑，
+	//     goroutine 是真的平行跑，所以計數要用 atomic.Int32，WaitGroup 負責等全部做完
 	var wg sync.WaitGroup
 	var got, missed atomic.Int32
 
@@ -350,6 +359,8 @@ func main() {
 		go func() {
 			defer unsafeWg.Done()
 			// 不安全：先讀再減（race condition）
+			// TS: 在 Node 要寫成 if (stock > 0) { await sleep(); stock-- } 才會超賣（race 發生在 await 空檔）；
+			//     Go 連沒有 Sleep 都可能 race，用 go run -race 可以偵測到
 			if unsafeStock > 0 {
 				time.Sleep(time.Duration(rand.Intn(5)) * time.Millisecond)
 				unsafeStock-- // 可能多個 goroutine 同時過了 >0 檢查
@@ -372,6 +383,8 @@ func main() {
 		go func() {
 			defer safeWg.Done()
 			// 安全：原子扣減（等同 Redis DECRBY）
+			// TS: 單一 process 內最接近的是 Atomics.sub（SharedArrayBuffer，worker_threads 才需要）；
+			//     實務上 Node 跨 Pod 都直接用 await redis.decrby(key, 1)
 			if safeStock.Add(-1) >= 0 {
 				safeSold.Add(1)
 			} else {

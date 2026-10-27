@@ -42,6 +42,7 @@ func doubleByValue(n int) { // n 是原始值的副本
 }
 
 // doubleByPointer 接收「指標」—— 透過指標能修改原始值
+// TS: 做不到！function double(n: number) 改不到外面的 number，只能包成 { value: n } 物件或回傳新值
 func doubleByPointer(n *int) { // n 是指向原始變數的指標，型別是 *int
 	*n = *n * 2 // *n 解引用：取出指標指向的值，乘以 2 後寫回去
 }
@@ -51,6 +52,9 @@ func doubleByPointer(n *int) { // n 是指向原始變數的指標，型別是 *
 // ========================================
 
 // celebrateBirthday 用指標接收者讓函式能修改原始的 User
+// TS: function celebrateBirthday(u: User) { u.age++ } 就改得到，因為 TS 物件天生是參考；
+//
+//	Go 的 struct 是值，參數要寫成 *User 才會改到外面那一個
 func celebrateBirthday(u *User) { // u 是指向 User 的指標
 	u.Age++ // Go 的語法糖：不需要寫 (*u).Age++，Go 會自動解引用
 }
@@ -65,6 +69,8 @@ func celebrateBirthday(u *User) { // u 是指向 User 的指標
 //   - 找不到 → 回傳 nil（「不存在」的意思）
 //   - 如果回傳的是 User（值），找不到時只能回傳空的 User{}，
 //     無法區分「找到了但欄位都是空的」和「根本沒找到」
+//
+// TS: function findUserById(id: number): User | null。*User 就是 Go 版的「User | null」
 func findUserByID(id int) *User { // 回傳型別是 *User（指向 User 的指標）
 	// 模擬資料庫中的資料
 	users := map[int]User{ // 用 map 模擬資料庫，key 是 ID
@@ -133,6 +139,7 @@ func main() { // 程式進入點
 
 	x := 42 // 宣告一個 int 變數 x，值是 42（這是「房子」）
 
+	// TS: 沒有 & 和 *。TS 的物件變數本身就是參考，但你拿不到 number 的「地址」
 	p := &x // & 取址運算子：取得 x 的記憶體位址（這是「房子的地址」）
 	// p 的型別是 *int（指向 int 的指標）
 
@@ -176,6 +183,7 @@ func main() { // 程式進入點
 	userPtr := &user // & 取得 user 的指標
 
 	// Go 的語法糖：指標存取結構體欄位不需要寫 (*userPtr).Name
+	// TS: 寫起來就像 obj.name，所以 Go 的指標用起來跟 TS 的物件參考很像
 	fmt.Println("指標存取:", userPtr.Name) // Go 自動把 userPtr.Name 轉成 (*userPtr).Name
 	fmt.Println("直接存取:", user.Name)    // 透過值直接存取
 
@@ -224,6 +232,7 @@ func main() { // 程式進入點
 
 	// 如果不檢查直接用：
 	// fmt.Println(nilPtr.Name)  // ← panic: runtime error: invalid memory address
+	// TS: 會寫 nilPtr?.name 得到 undefined。Go 沒有 ?. 運算子，只能自己 if p != nil
 	// 這是 Go 最常見的 runtime 錯誤之一！
 
 	// ========================================
@@ -305,6 +314,8 @@ func main() { // 程式進入點
 	original := []int{1, 2, 3}   // 建立切片（len=3, cap=3）
 	fmt.Println("原始:", original) // [1 2 3]
 
+	// TS: function f(arr: number[]) { arr.push(999) } 外面「看得到」，因為 push 就地修改同一個陣列；
+	//     Go 的 append 回傳新的切片 header，函式內的 nums = append(...) 只改到副本
 	tryAppendToSlice(original)    // 在函式內 append
 	fmt.Println("函式外:", original) // [1 2 3]（沒有 999！）
 
@@ -345,6 +356,7 @@ func main() { // 程式進入點
 	}
 
 	fmt.Println("修改前:", scores) // map[Alice:90 Bob:85]
+	// TS: 跟把 Map / 物件傳進函式再 m.set("new_key", 42) 一樣，外面看得到
 	modifyMap(scores)           // 傳入 map（內部指標被複製，指向同一個雜湊表）
 	fmt.Println("修改後:", scores) // map[Alice:90 Bob:85 new_key:42]（新的鍵值對出現了！）
 
@@ -369,7 +381,7 @@ func main() { // 程式進入點
 		Y int // Y 座標
 	}
 	p1 := Point{X: 1, Y: 2} // 值語意：複製很便宜
-	p3 := p1                // 複製一份，p3 和 p1 完全獨立
+	p3 := p1                // 複製一份，p3 和 p1 完全獨立（TS: const p3 = p1 只是同一個物件的另一個名字，要 { ...p1 } 才是複製）
 	p3.X = 100              // 修改 p3 不影響 p1
 	fmt.Println("p1:", p1)  // {1 2}（不受影響）
 	fmt.Println("p3:", p3)  // {100 2}（只有 p3 被改了）

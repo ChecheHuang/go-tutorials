@@ -1,5 +1,7 @@
 # 第十四課：GORM 資料庫操作
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -270,6 +272,68 @@ func (r *articleRepository) FindAll(query domain.ArticleQuery) ([]domain.Article
        Find(&articles)
 }
 ```
+
+## 對照 TypeScript
+
+| 概念 | TypeScript（Prisma / TypeORM） | Go（GORM） |
+|------|-----------|-----|
+| 模型定義 | Prisma：`schema.prisma` 的 `model User {}`；TypeORM：`@Entity()` class | 一般 struct + `gorm` tag |
+| 型別從哪來 | Prisma 從 schema **產生** TS 型別 | struct 本身就是型別，不需產生 |
+| 建表 / 遷移 | `prisma migrate dev`（產生 SQL 遷移檔）/ TypeORM `synchronize` 或 migrations | `db.AutoMigrate(&User{})`（只加不刪） |
+| 新增 | `await prisma.user.create({ data })` | `db.Create(&user)`，ID 回寫到 `user.ID` |
+| 用主鍵查一筆 | `await prisma.user.findUnique({ where: { id } })` → 找不到是 `null` | `db.First(&user, id)` → 找不到是 `gorm.ErrRecordNotFound` |
+| 查多筆 | `findMany({ where, orderBy, take, skip })` | `db.Where(...).Order(...).Limit(...).Offset(...).Find(&users)` |
+| 載入關聯 | `include: { articles: true }` / TypeORM `relations: ["articles"]` | `db.Preload("Articles")` |
+| 交易 | `await prisma.$transaction(async (tx) => { ... })` | `db.Transaction(func(tx *gorm.DB) error { ... })` |
+| 軟刪除 | TypeORM `@DeleteDateColumn` + `softDelete()`；Prisma 沒有內建，要自己用 extension | 加 `gorm.DeletedAt` 欄位就自動啟用 |
+| 參數化查詢 | `` prisma.$queryRaw`... ${x}` ``（tagged template 自動參數化） | `db.Where("name = ?", x)` |
+
+```ts
+// TS（Prisma）
+const alice = await prisma.user.create({ data: { username: "alice", email: "a@test.com" } });
+
+const found = await prisma.user.findUnique({
+  where: { id: alice.id },
+  include: { articles: true },          // ≈ Preload
+});
+if (!found) throw new Error("not found"); // 找不到是 null
+
+await prisma.$transaction(async (tx) => {
+  await tx.user.update({ where: { id: aliceId }, data: { balance: { decrement: 200 } } });
+  await tx.user.update({ where: { id: bobId },   data: { balance: { increment: 200 } } });
+  // 丟出例外 → rollback；正常結束 → commit
+});
+```
+
+```go
+// Go（GORM）
+alice := User{Username: "alice", Email: "a@test.com"}
+if err := db.Create(&alice).Error; err != nil { // 沒有 await，但要自己檢查 .Error
+	return err
+}
+
+var found User
+err := db.Preload("Articles").First(&found, alice.ID).Error
+if errors.Is(err, gorm.ErrRecordNotFound) { // 找不到是 error，不是 nil
+	return err
+}
+
+err = db.Transaction(func(tx *gorm.DB) error {
+	if err := tx.Model(&User{}).Where("id = ?", aliceID).
+		Update("balance", gorm.Expr("balance - ?", 200)).Error; err != nil {
+		return err // 回傳 error → rollback
+	}
+	return tx.Model(&User{}).Where("id = ?", bobID).
+		Update("balance", gorm.Expr("balance + ?", 200)).Error // nil → commit
+})
+```
+
+**心智轉換**：
+
+- **沒有 `await`，錯誤藏在 `.Error`**。Prisma 失敗會 reject（不 catch 會變成未處理的 rejection）；GORM 的方法同步執行，錯誤放在回傳的 `*gorm.DB` 的 `.Error` 欄位，**不檢查就默默被忽略**，本課範例為了簡潔有些地方省略了，真實專案一定要檢查。
+- **「找不到」是錯誤，不是 `null`**。Prisma 的 `findUnique` 回傳 `null`；GORM 的 `First` 回傳 `ErrRecordNotFound`，要用 `errors.Is` 判斷。但 `Find` 找不到只會得到空切片，不算錯誤。
+- **結果是「填進」你給的變數，不是回傳值**。Prisma `const user = await ...`；GORM 是 `db.First(&user)`，所以一定要傳指標。
+- **用 struct 更新時零值會被跳過**。`db.Model(&u).Updates(User{Age: 0})` **不會**把 age 改成 0（GORM 把 0 當成「沒設定」）；要更新成零值得用 `Update("age", 0)` 或 `map[string]any`。Prisma 的 `data: { age: 0 }` 沒有這個問題。
 
 ## 常見問題 FAQ
 

@@ -2,6 +2,8 @@
 
 > **一句話總結**：結構化日誌就像把 `fmt.Println` 升級成「帶標籤的 JSON」，讓你在幾百萬筆日誌中一秒找到問題。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -260,6 +262,61 @@ zap 為了效能，日誌先寫入緩衝區，不是立刻寫到磁碟。
 logger, _ := zap.NewProduction()
 defer logger.Sync()  // 程式結束時自動執行
 ```
+
+## 對照 TypeScript
+
+| 概念 | TypeScript / Node（pino / winston） | Go（zap / slog） |
+|------|-----------|-----|
+| 建立 logger | `pino()`、`winston.createLogger({...})` | `zap.NewProduction()`；標準庫 `slog.New(slog.NewJSONHandler(os.Stdout, nil))` |
+| 寫一筆帶欄位的日誌 | `logger.info({ userId: 42 }, "使用者登入")`（**物件在前、訊息在後**） | `logger.Info("使用者登入", zap.Int("user_id", 42))`（**訊息在前**、欄位在後） |
+| 欄位型別 | 任意 JS 值，執行期 `JSON.stringify` | `zap.Int` / `zap.String`… 明確指定（Sugared / slog 也可用 `"key", val` 鍵值對） |
+| 子 logger 帶預設欄位 | `logger.child({ requestId })` | `logger.With(zap.String("request_id", id))` |
+| 區分模組 | `logger.child({ module: "handler" })` | `logger.Named("handler")` |
+| 開發時好讀的輸出 | 另外接 `pino-pretty` | `zap.NewDevelopment()` 內建 console 格式 |
+| 最低層級 | `pino({ level: "warn" })` | `zap.NewAtomicLevelAt(zap.WarnLevel)` |
+| fatal | `logger.fatal(...)` **只記錄**，要不要結束程式你自己決定 | `logger.Fatal(...)` 記完**直接 `os.Exit(1)`**，defer 都不會跑 |
+
+```ts
+// TS + pino：child logger 帶 requestId
+import pino from "pino";
+import { randomUUID } from "node:crypto";
+
+const base = pino({ level: process.env.LOG_LEVEL ?? "info" });
+
+function handle(req: { method: string; url: string }) {
+  const log = base.child({ requestId: randomUUID(), method: req.method, path: req.url });
+  log.info("收到請求");
+  log.info({ table: "articles" }, "查詢資料庫");
+  log.error({ err: new Error("timeout") }, "資料庫查詢失敗");
+}
+```
+
+```go
+// Go + zap：With 帶 request_id
+base, _ := zap.NewProduction()
+defer base.Sync()
+
+func handle(base *zap.Logger, method, path string) {
+	log := base.With(
+		zap.String("request_id", uuid.NewString()),
+		zap.String("method", method),
+		zap.String("path", path),
+	)
+	log.Info("收到請求")
+	log.Info("查詢資料庫", zap.String("table", "articles"))
+	log.Error("資料庫查詢失敗", zap.Error(errors.New("timeout")))
+}
+
+// 不想加依賴？Go 1.21+ 標準庫 slog 寫法幾乎一樣：
+// slog.With("request_id", id).Info("收到請求", "table", "articles")
+```
+
+**心智轉換**：
+
+- **參數順序相反**。pino 是 `log.info({ 欄位 }, "訊息")`，zap / slog 是 `Info("訊息", 欄位...)`。從 pino 轉過來最常寫反。
+- **`Fatal` 會真的殺掉程式**。pino 的 `fatal` 只是最高層級的一筆日誌；zap 的 `Fatal` 會呼叫 `os.Exit(1)`，連 `defer`（包括 `defer logger.Sync()`、關 DB 連線）都不會執行。只在 `main()` 啟動失敗時用。
+- **欄位要指定型別是為了快，不是為了囉嗦**。JS 每筆日誌都要 `JSON.stringify` 任意物件；zap 的 `zap.Int(...)` 讓它不用反射、幾乎零記憶體分配。嫌麻煩就用 `logger.Sugar()` 或 `slog` 的鍵值對寫法，代價是慢一點。
+- **logger 要明確傳下去**。Node 常用 `AsyncLocalStorage` 讓 request 的 logger「自動跟著走」；Go 沒有這種隱式上下文，慣例是把帶 `request_id` 的 logger 當參數傳下去，或放進 `context.Context`。
 
 ## 常見問題 FAQ
 

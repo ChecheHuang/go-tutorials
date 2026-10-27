@@ -21,8 +21,8 @@
 //   - 函式命名：TestXxx (大寫 T 開頭)
 //
 // 執行方式：
-//   go test -v ./tutorials/17-testing/        # 跑所有測試（詳細輸出）
-//   go test -cover ./tutorials/17-testing/    # 顯示測試覆蓋率
+//   go test -v ./tutorials/19-testing/        # 跑所有測試（詳細輸出）
+//   go test -cover ./tutorials/19-testing/    # 顯示測試覆蓋率
 // ==========================================================================
 
 package main // 宣告這是 main 套件（測試檔案必須和被測試的檔案同 package）
@@ -107,6 +107,9 @@ type UserService struct { // 定義 UserService 結構體
 }
 
 // NewUserService 建構函式：建立 UserService 並注入 Repository
+// TS: class UserService { constructor(private repo: UserRepository) {} }。
+//
+//	差別：TS 測試可以用 jest.mock() 直接換掉 import 的模組；Go 沒有這招，可測試性全靠「依賴介面 + 從建構函式注入」。
 func NewUserService(repo UserRepository) *UserService { // 依賴注入（Dependency Injection）
 	return &UserService{repo: repo} // 建立並回傳 UserService
 }
@@ -155,6 +158,7 @@ func NewUserHandler(service *UserService) *UserHandler { // 依賴注入
 // GetUserHandler 處理 GET /users/{id} 的請求
 // 注意：這裡使用標準庫的 http.ResponseWriter 和 *http.Request（不是 Gin）
 // 因為這個教學著重在測試概念，標準庫更容易示範
+// TS: 像 Express 的 (req, res) => {...}。差別：Go 的 handler 只是普通函式，測試時直接呼叫就好，不需要 supertest 幫你開 app。
 func (h *UserHandler) GetUserHandler(w http.ResponseWriter, r *http.Request) { // HTTP Handler 函式
 	// 從 URL 查詢參數取得 user_id
 	// 例如：GET /users?id=1 → r.URL.Query().Get("id") = "1"
@@ -195,7 +199,7 @@ func (h *UserHandler) CreateUserHandler(w http.ResponseWriter, r *http.Request) 
 
 func main() { // 程式進入點
 	fmt.Println("這個檔案主要用於被測試")                             // 說明這個檔案的用途
-	fmt.Println("請執行: go test -v ./tutorials/17-testing/") // 提示測試指令
+	fmt.Println("請執行: go test -v ./tutorials/19-testing/") // 提示測試指令
 	fmt.Println()                                          // 空行
 
 	// 示範依賴注入：UserHandler 依賴 UserService，UserService 依賴 UserRepository

@@ -2,6 +2,8 @@
 
 > **一句話總結**：Prometheus 定期拉取你的應用程式暴露的 metrics，讓你用數字而非猜測來了解系統的健康狀況。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -671,6 +673,72 @@ Label 的不同值數量（cardinality）：
   > 1000  → 幾乎肯定是錯的，重新設計
   > 10000 → Prometheus 會開始變慢或 OOM
 ```
+
+## 對照 TypeScript
+
+Node 生態最常用的是 [`prom-client`](https://github.com/siimon/prom-client)，概念和 `prometheus/client_golang` 幾乎一一對應——metric 類型、label、registry、PromQL 都是同一套，差別主要在「怎麼註冊」和「runtime 指標怎麼收」。
+
+| 概念 | TypeScript（Node + prom-client） | Go（client_golang） |
+|------|-----------|-----|
+| Counter | `new Counter({ name, help, labelNames })` | `prometheus.NewCounterVec(opts, labels)` |
+| 加上 label 再遞增 | `counter.inc({ method: 'GET' })` 或 `counter.labels('GET').inc()` | `counter.WithLabelValues("GET").Inc()` |
+| Histogram 計時 | `const end = hist.startTimer(); ... end()` | `start := time.Now(); ... hist.Observe(time.Since(start).Seconds())`（或 `prometheus.NewTimer`） |
+| 註冊 | 建構時**自動**註冊到預設 `register` | 要自己 `prometheus.MustRegister(...)`（重名會 panic） |
+| Runtime 指標 | `collectDefaultMetrics()` 手動開啟（event loop lag、heap…） | 預設 Registry **已內建** Go runtime / process 指標（goroutine 數、GC…） |
+| `/metrics` 端點 | `res.end(await register.metrics())`（**async**） | `mux.Handle("/metrics", promhttp.Handler())` |
+| 多程序 | `cluster` / PM2 多個 worker 要用 `AggregatorRegistry` 聚合 | 單一 process 多 goroutine，一個 registry 就涵蓋全部 |
+
+```ts
+// TS（Express + prom-client）
+import express from 'express';
+import { Counter, Histogram, register, collectDefaultMetrics } from 'prom-client';
+
+collectDefaultMetrics(); // 要自己開
+const reqTotal = new Counter({ name: 'http_requests_total', help: '請求數', labelNames: ['method', 'path', 'status'] });
+const reqDur = new Histogram({ name: 'http_request_duration_seconds', help: '耗時', labelNames: ['method', 'path'] });
+
+const app = express();
+app.use((req, res, next) => {
+  const end = reqDur.startTimer({ method: req.method });
+  res.on('finish', () => {
+    const path = req.route?.path ?? 'unknown'; // 用路由模板，避免基數爆炸
+    reqTotal.inc({ method: req.method, path, status: String(res.statusCode) });
+    end({ path });
+  });
+  next();
+});
+app.get('/metrics', async (_req, res) => {
+  res.set('Content-Type', register.contentType);
+  res.end(await register.metrics());
+});
+```
+
+```go
+// Go（net/http + client_golang）
+var reqTotal = prometheus.NewCounterVec(
+	prometheus.CounterOpts{Name: "http_requests_total", Help: "請求數"},
+	[]string{"method", "path", "status"},
+)
+
+func init() { prometheus.MustRegister(reqTotal) } // runtime 指標預設就有
+
+func metrics(next http.HandlerFunc, path string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rw := &responseWriter{ResponseWriter: w, statusCode: 200}
+		next(rw, r)
+		reqTotal.WithLabelValues(r.Method, path, strconv.Itoa(rw.statusCode)).Inc()
+	}
+}
+
+mux.Handle("/metrics", promhttp.Handler())
+```
+
+**心智轉換**：
+
+- **Prometheus 本身跟語言無關**。Pull 模型、四種 metric、PromQL、告警規則、基數爆炸——Node 和 Go 完全一樣，這章大部分知識可以直接帶過去。
+- **Node 用 cluster / PM2 跑多個 worker 時，每個 worker 都有自己的 registry**，Prometheus 打到哪個 worker 就只抓到那一份，要用 `AggregatorRegistry` 或改成每個 Pod 一個 process。Go 是一個 process 吃滿多核心，沒有這個問題。
+- **Go 要明確 `MustRegister`**，prom-client 是 `new` 的時候就自動註冊。在 Go 忘了註冊，`/metrics` 就看不到那個指標（也不會報錯）。
+- **Node 要特別盯 event loop lag**（`nodejs_eventloop_lag_seconds`），因為單執行緒卡住所有請求就一起變慢；Go 對應要盯的是 `go_goroutines`（goroutine 洩漏）和 GC 暫停時間。
 
 ## FAQ
 

@@ -3,17 +3,32 @@ package usecase
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 
 	"ticket-system/internal/domain"
+	"ticket-system/internal/idempotency"
 	"ticket-system/internal/mq"
+	"ticket-system/internal/saga"
+	"ticket-system/internal/wal"
 	"ticket-system/pkg/apperror"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
+
+// walOpGrabTicket WAL 中「一筆搶票」的操作名稱
+const walOpGrabTicket = "grab_ticket"
+
+// grabPayload 寫進 WAL 的搶票資料，崩潰恢復時靠它找到對應的訂單
+// （每人每場只能有一筆進行中的訂單，所以 event_id + user_id 就能唯一找到它）
+type grabPayload struct {
+	EventID  uint   `json:"event_id"`
+	UserID   string `json:"user_id"`
+	Quantity int    `json:"quantity"`
+}
 
 // TicketUsecase 搶票業務邏輯
 type TicketUsecase struct {
@@ -22,6 +37,8 @@ type TicketUsecase struct {
 	orderWrite domain.OrderWriteRepository
 	orderRead  domain.OrderReadRepository
 	broker     *mq.Broker
+	wal        *wal.WAL
+	idem       *idempotency.Store
 	tracer     trace.Tracer
 }
 
@@ -32,6 +49,8 @@ func NewTicketUsecase(
 	orderWrite domain.OrderWriteRepository,
 	orderRead domain.OrderReadRepository,
 	broker *mq.Broker,
+	walLog *wal.WAL,
+	idem *idempotency.Store,
 	tracer trace.Tracer,
 ) *TicketUsecase {
 	return &TicketUsecase{
@@ -40,11 +59,27 @@ func NewTicketUsecase(
 		orderWrite: orderWrite,
 		orderRead:  orderRead,
 		broker:     broker,
+		wal:        walLog,
+		idem:       idem,
 		tracer:     tracer,
 	}
 }
 
+func stockKey(eventID uint) string {
+	return fmt.Sprintf("stock:event:%d", eventID)
+}
+
+// userGrabKey 「這個使用者在這場活動已經有一筆進行中的訂單」的佔位 key
+func userGrabKey(eventID uint, userID string) string {
+	return fmt.Sprintf("grab:event:%d:user:%s", eventID, userID)
+}
+
 // GrabTicket 搶票（核心流程）
+//
+//  1. 每人每場限一筆：用 idempotency 的 TryMark 原子佔位，連點兩下只有第一下會成功
+//  2. 先寫 WAL（pending），再開始動庫存——崩潰重啟後才知道有哪些搶票做到一半
+//  3. 用 Saga 依序執行「扣庫存 → 建訂單 → 送付款佇列」，任何一步失敗就反向補償
+//  4. WAL 在付款 Worker 處理完（CompletePayment）才會 Commit / Fail
 func (u *TicketUsecase) GrabTicket(ctx context.Context, cmd domain.OrderCommand) (*domain.Order, error) {
 	ctx, span := u.tracer.Start(ctx, "usecase.GrabTicket",
 		trace.WithAttributes(
@@ -61,40 +96,93 @@ func (u *TicketUsecase) GrabTicket(ctx context.Context, cmd domain.OrderCommand)
 		return nil, apperror.Wrap(apperror.ErrNotFound, "活動 ID=%d", cmd.EventID)
 	}
 
-	// 2. 原子扣庫存（Redis Lua script 或 Memory CAS，不會超賣）
-	stockKey := fmt.Sprintf("stock:event:%d", cmd.EventID)
-	remaining, err := u.stock.DecrIfSufficient(ctx, stockKey, int64(cmd.Quantity))
-	if errors.Is(err, domain.ErrInsufficientStock) {
-		slog.Info("庫存不足", "event_id", cmd.EventID, "remaining", remaining)
+	key := stockKey(cmd.EventID)
+
+	// 快速檢查：明顯已售罄就直接回絕，不必寫 WAL（真正防超賣的是後面的原子扣減）
+	if remaining, err := u.stock.Get(ctx, key); err == nil && remaining < cmd.Quantity {
 		return nil, apperror.Wrap(apperror.ErrSoldOut, "活動 %s 已售罄", event.Name)
 	}
+
+	// 2. 每人每場限一筆
+	userKey := userGrabKey(cmd.EventID, cmd.UserID)
+	if !u.idem.TryMark(userKey, 0) {
+		return nil, apperror.Wrap(apperror.ErrConflict, "每人每場限搶一筆，你已經有一筆訂單了")
+	}
+	// 佔位只存在記憶體，重啟後會消失，所以再查一次 DB
+	active, err := u.orderWrite.HasActiveOrder(cmd.EventID, cmd.UserID)
 	if err != nil {
-		span.RecordError(err)
-		return nil, apperror.Wrap(apperror.ErrInternal, "庫存扣減失敗")
+		u.idem.Unmark(userKey)
+		return nil, apperror.Wrap(apperror.ErrInternal, "查詢訂單失敗")
+	}
+	if active {
+		// 佔位保留：這個使用者確實已經有一筆有效訂單
+		return nil, apperror.Wrap(apperror.ErrConflict, "每人每場限搶一筆，你已經有一筆訂單了")
 	}
 
-	span.AddEvent("庫存扣減成功", trace.WithAttributes(
-		attribute.Int64("remaining", remaining),
-	))
+	// 3. 先寫 WAL，再動庫存
+	payload, _ := json.Marshal(grabPayload{EventID: cmd.EventID, UserID: cmd.UserID, Quantity: cmd.Quantity})
+	walEntry, err := u.wal.Write(walOpGrabTicket, string(payload))
+	if err != nil {
+		u.idem.Unmark(userKey)
+		span.RecordError(err)
+		return nil, apperror.Wrap(apperror.ErrInternal, "寫入 WAL 失敗")
+	}
 
-	// 3. 建立 pending 訂單
+	// 4. Saga：扣庫存 → 建訂單 → 送付款佇列
+	var remaining int64
 	order := &domain.Order{
 		EventID:  cmd.EventID,
 		UserID:   cmd.UserID,
 		Quantity: cmd.Quantity,
 		Amount:   event.Price * float64(cmd.Quantity),
 		Status:   domain.OrderPending,
+		WALID:    walEntry.ID,
 	}
 
-	if err := u.orderWrite.Create(order); err != nil {
-		u.stock.IncrBy(ctx, stockKey, int64(cmd.Quantity))
+	tx := saga.New("搶票交易")
+	tx.AddStep("扣除庫存",
+		func(ctx context.Context) error {
+			// 原子扣庫存（Redis Lua script 或 Memory CAS，不會超賣）
+			r, err := u.stock.DecrIfSufficient(ctx, key, int64(cmd.Quantity))
+			if errors.Is(err, domain.ErrInsufficientStock) {
+				return apperror.Wrap(apperror.ErrSoldOut, "活動 %s 已售罄", event.Name)
+			}
+			remaining = r
+			return err
+		},
+		func(ctx context.Context) error {
+			_, err := u.stock.IncrBy(ctx, key, int64(cmd.Quantity))
+			return err
+		},
+	)
+	tx.AddStep("建立訂單",
+		func(ctx context.Context) error { return u.orderWrite.Create(order) },
+		func(ctx context.Context) error {
+			return u.orderWrite.UpdateStatus(order.ID, domain.OrderCancelled)
+		},
+	)
+	tx.AddStep("送進付款佇列",
+		func(ctx context.Context) error {
+			u.broker.Publish("order.created", order)
+			return nil
+		},
+		nil, // 最後一步，不會有「後面的步驟失敗」需要撤回它
+	)
+
+	if _, err := tx.Run(ctx); err != nil {
+		u.wal.Fail(walEntry.ID)
+		u.idem.Unmark(userKey)
+		if errors.Is(err, apperror.ErrSoldOut) {
+			slog.Info("庫存不足", "event_id", cmd.EventID)
+			return nil, apperror.Wrap(apperror.ErrSoldOut, "活動 %s 已售罄", event.Name)
+		}
 		span.RecordError(err)
-		return nil, apperror.Wrap(apperror.ErrInternal, "建立訂單失敗")
+		return nil, apperror.Wrap(apperror.ErrInternal, "搶票失敗，已自動復原")
 	}
 
-	// 4. 發送到 Message Queue
-	u.broker.Publish("order.created", order)
-	span.AddEvent("訂單已發送到佇列")
+	span.AddEvent("訂單已發送到佇列", trace.WithAttributes(
+		attribute.Int64("remaining", remaining),
+	))
 
 	// 5. 廣播剩餘票數
 	u.broker.Publish("stock.updated", domain.TicketStock{
@@ -113,6 +201,72 @@ func (u *TicketUsecase) GrabTicket(ctx context.Context, cmd domain.OrderCommand)
 	return order, nil
 }
 
+// CompletePayment 付款結果出來後收尾（由付款 Worker 呼叫）
+//
+//   - 付款成功：訂單改 paid，WAL Commit
+//   - 付款失敗：訂單改 failed，票加回庫存、釋放「每人每場限一筆」的佔位讓使用者可以重搶，WAL Fail
+func (u *TicketUsecase) CompletePayment(ctx context.Context, order *domain.Order, paid bool) error {
+	if paid {
+		if err := u.orderWrite.UpdateStatus(order.ID, domain.OrderPaid); err != nil {
+			return err
+		}
+		return u.wal.Commit(order.WALID)
+	}
+
+	if err := u.orderWrite.UpdateStatus(order.ID, domain.OrderFailed); err != nil {
+		return err
+	}
+
+	remaining, err := u.stock.IncrBy(ctx, stockKey(order.EventID), int64(order.Quantity))
+	if err != nil {
+		return fmt.Errorf("歸還庫存失敗: %w", err)
+	}
+	u.idem.Unmark(userGrabKey(order.EventID, order.UserID))
+
+	if event, err := u.eventRepo.FindByID(order.EventID); err == nil {
+		u.broker.Publish("stock.updated", domain.TicketStock{
+			EventID:   order.EventID,
+			Total:     event.TotalTickets,
+			Remaining: int(remaining),
+		})
+	}
+
+	slog.Info("付款失敗，票已歸還", "order_id", order.ID, "quantity", order.Quantity, "remaining", remaining)
+	return u.wal.Fail(order.WALID)
+}
+
+// RecoverFromWAL 啟動時善後：把崩潰前做到一半的搶票訂單取消
+//
+// 必須在 InitStock（seedEvents）之前呼叫：
+// 這裡只把卡在 pending 的訂單改成 cancelled，接著 seedEvents 會依 DB 重新計算剩餘票數，
+// 被取消的票自然就回到庫存裡
+func (u *TicketUsecase) RecoverFromWAL() error {
+	for _, entry := range u.wal.Recover() {
+		if entry.Operation != walOpGrabTicket {
+			continue
+		}
+		var p grabPayload
+		if err := json.Unmarshal([]byte(entry.Payload), &p); err != nil {
+			slog.Error("WAL 記錄無法解析，略過", "id", entry.ID, "error", err)
+			continue
+		}
+		cancelled, err := u.orderWrite.CancelPending(p.EventID, p.UserID)
+		if err != nil {
+			return fmt.Errorf("恢復 WAL id=%d 失敗: %w", entry.ID, err)
+		}
+		slog.Warn("恢復：取消崩潰前未完成的搶票",
+			"wal_id", entry.ID,
+			"event_id", p.EventID,
+			"user_id", p.UserID,
+			"cancelled_orders", cancelled,
+		)
+		if err := u.wal.Fail(entry.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // GetStock 取得即時庫存
 func (u *TicketUsecase) GetStock(ctx context.Context, eventID uint) (*domain.TicketStock, error) {
 	event, err := u.eventRepo.FindByID(eventID)
@@ -120,8 +274,7 @@ func (u *TicketUsecase) GetStock(ctx context.Context, eventID uint) (*domain.Tic
 		return nil, apperror.Wrap(apperror.ErrNotFound, "活動 ID=%d", eventID)
 	}
 
-	stockKey := fmt.Sprintf("stock:event:%d", eventID)
-	remaining, err := u.stock.Get(ctx, stockKey)
+	remaining, err := u.stock.Get(ctx, stockKey(eventID))
 	if err != nil {
 		return nil, apperror.Wrap(apperror.ErrInternal, "讀取庫存失敗")
 	}
@@ -135,8 +288,7 @@ func (u *TicketUsecase) GetStock(ctx context.Context, eventID uint) (*domain.Tic
 
 // InitStock 初始化活動庫存
 func (u *TicketUsecase) InitStock(ctx context.Context, eventID uint, total int) error {
-	stockKey := fmt.Sprintf("stock:event:%d", eventID)
-	return u.stock.Set(ctx, stockKey, total)
+	return u.stock.Set(ctx, stockKey(eventID), total)
 }
 
 // GetOrder 查詢訂單（CQRS Read）

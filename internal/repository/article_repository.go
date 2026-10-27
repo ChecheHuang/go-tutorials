@@ -14,12 +14,14 @@ type articleRepository struct {
 }
 
 // NewArticleRepository 建立文章 Repository 實例
+// TS: class PrismaArticleRepository implements ArticleRepository { constructor(private prisma: PrismaClient) {} }。差別：Go 不寫 implements，只要方法齊全，回傳型別寫 domain.ArticleRepository 就由編譯器檢查。
 func NewArticleRepository(db *gorm.DB) domain.ArticleRepository {
 	return &articleRepository{db: db}
 }
 
 // Create 在交易中建立新文章
 func (r *articleRepository) Create(article *domain.Article) error {
+	// TS: await prisma.$transaction(async (tx) => { ... })。差別：callback 回傳 error 就 rollback、回傳 nil 就 commit，不是靠 throw。
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(article).Error; err != nil {
 			return err
@@ -32,6 +34,7 @@ func (r *articleRepository) Create(article *domain.Article) error {
 // FindByID 根據 ID 查詢文章，同時預載入作者與留言資料
 func (r *articleRepository) FindByID(id uint) (*domain.Article, error) {
 	var article domain.Article
+	// TS: prisma.article.findUnique({ where: { id }, include: { user: true, comments: { include: { user: true } } } })。差別：GORM 用字串指定關聯名稱（"Comments.User"），打錯要到執行期才會發現。
 	err := r.db.Preload("User").Preload("Comments").Preload("Comments.User").First(&article, id).Error
 	if err != nil {
 		return nil, err
@@ -53,6 +56,7 @@ func (r *articleRepository) FindAll(query domain.ArticleQuery) ([]domain.Article
 
 	db := r.db.Model(&domain.Article{})
 
+	// TS: where: { OR: [{ title: { contains: q } }, { content: { contains: q } }] }。差別：這裡是手寫 SQL 片段 + ? 佔位符（參數化查詢，一樣防 SQL injection）。
 	if query.Search != "" {
 		searchPattern := "%" + query.Search + "%"
 		db = db.Where("title LIKE ? OR content LIKE ?", searchPattern, searchPattern)
@@ -66,6 +70,7 @@ func (r *articleRepository) FindAll(query domain.ArticleQuery) ([]domain.Article
 		return nil, 0, err
 	}
 
+	// TS: prisma.article.findMany({ skip: offset, take: pageSize, orderBy: { createdAt: "desc" } }) 搭配 prisma.article.count()。差別：GORM 是可串接的 builder，同一個 db 先 Count 再 Find，條件共用。
 	offset := (query.Page - 1) * query.PageSize
 	err := db.Preload("User").
 		Order("created_at DESC").
@@ -82,6 +87,7 @@ func (r *articleRepository) Update(article *domain.Article) error {
 }
 
 // Delete 刪除文章（軟刪除，GORM 偵測到 DeletedAt 欄位會自動處理）
+// TS: Prisma 沒有內建軟刪除，要自己加 deletedAt 欄位＋middleware/extension 過濾。差別：GORM 看到 gorm.DeletedAt 欄位就自動把 Delete 變成 UPDATE，查詢也自動過濾。
 func (r *articleRepository) Delete(id uint) error {
 	return r.db.Delete(&domain.Article{}, id).Error
 }

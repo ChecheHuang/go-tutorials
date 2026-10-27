@@ -22,7 +22,7 @@
 //   SpanID   → 每個 Span 的唯一 ID（64 bit）
 //   Context  → 攜帶 TraceID 在服務間傳遞（HTTP Header、gRPC metadata）
 //
-// 執行方式：go run ./tutorials/35-opentelemetry
+// 執行方式：go run ./tutorials/37-opentelemetry
 // ==========================================================================
 
 package main
@@ -50,9 +50,12 @@ import (
 
 // initTracer 初始化 OTel Tracer（回傳 shutdown 函式）
 func initTracer() (func(context.Context) error, error) {
+	// TS: new NodeSDK({ traceExporter, resource, sampler, instrumentations }).start() 一次包好。
+	//     Go 沒有「一站式」SDK，要自己組 Exporter → Resource → TracerProvider → Propagator。
 	// Exporter：決定 trace 數據輸出到哪裡
 	// 真實環境：輸出到 Jaeger、Zipkin、Tempo 等系統
 	// 本課示範：輸出到標準輸出（方便看）
+	// TS: new ConsoleSpanExporter()（@opentelemetry/sdk-trace-base）
 	exporter, err := stdouttrace.New(
 		stdouttrace.WithPrettyPrint(), // 格式化 JSON 輸出
 	)
@@ -61,10 +64,12 @@ func initTracer() (func(context.Context) error, error) {
 	}
 
 	// Resource：描述這個服務本身的屬性
+	// 用 NewSchemaless 而不是 NewWithAttributes(semconv.SchemaURL, ...)：
+	// resource.Default() 帶的是 SDK 內建的 semconv 版本，跟這裡 import 的 v1.26.0 不同，
+	// 兩個不同 Schema URL 合併會回傳 error（conflicting Schema URL）。
 	res, err := resource.Merge(
 		resource.Default(),
-		resource.NewWithAttributes(
-			semconv.SchemaURL,
+		resource.NewSchemaless(
 			semconv.ServiceName("tutorial-35-otel"), // 服務名稱
 			semconv.ServiceVersion("1.0.0"),         // 版本
 			attribute.String("environment", "development"),
@@ -84,6 +89,7 @@ func initTracer() (func(context.Context) error, error) {
 	// 設定為全域 TracerProvider
 	otel.SetTracerProvider(tp)
 
+	// TS: NodeSDK 預設就用 W3C TraceContext + Baggage；Go 不設定的話全域 Propagator 是 no-op，跨服務 TraceID 不會傳
 	// 設定 Propagator（跨服務傳遞 TraceID 的方式）
 	// W3C TraceContext：標準格式（traceparent HTTP header）
 	// W3C Baggage：傳遞自訂鍵值對
@@ -100,11 +106,13 @@ func initTracer() (func(context.Context) error, error) {
 // ==========================================================================
 
 // tracer 取得這個套件的 Tracer（慣例：用套件名稱）
-var tracer = otel.Tracer("tutorial-35/service")
+var tracer = otel.Tracer("tutorial-35/service") // TS: const tracer = trace.getTracer('tutorial-35/service')
 
 // handleOrder 模擬 API Handler（追蹤入口）
 func handleOrder(ctx context.Context, orderID string) error {
 	// 建立 Span（這個 Span 是整個請求的根）
+	// TS: tracer.startActiveSpan('handleOrder', { kind: SpanKind.SERVER }, span => { ... span.end() })。
+	//     差別：Node 靠 AsyncLocalStorage 隱式記住「目前的 Span」；Go 是回傳新的 ctx，你要自己把它傳下去。
 	ctx, span := tracer.Start(ctx, "handleOrder",
 		trace.WithSpanKind(trace.SpanKindServer), // 這是個 Server Span
 	)
@@ -122,6 +130,7 @@ func handleOrder(ctx context.Context, orderID string) error {
 
 	// 呼叫下游服務（ctx 攜帶 TraceID）
 	if err := validateOrder(ctx, orderID); err != nil {
+		// TS: span.recordException(err); span.setStatus({ code: SpanStatusCode.ERROR, message: '訂單驗證失敗' })
 		span.RecordError(err)                 // 記錄錯誤
 		span.SetStatus(codes.Error, "訂單驗證失敗") // 設定 Span 狀態
 		return fmt.Errorf("handleOrder: %w", err)
@@ -146,6 +155,8 @@ func handleOrder(ctx context.Context, orderID string) error {
 
 // validateOrder 模擬訂單驗證服務
 func validateOrder(ctx context.Context, orderID string) error {
+	// TS: 子函式不用收 ctx 參數，startActiveSpan 會從 context.active() 找到 parent。
+	//     Go 的 parent 只來自傳進來的 ctx——呼叫端傳錯 ctx，樹就接錯。
 	// 從父 ctx 建立子 Span（自動繼承 TraceID，形成樹狀結構）
 	_, span := tracer.Start(ctx, "validateOrder",
 		trace.WithSpanKind(trace.SpanKindInternal),
@@ -239,7 +250,7 @@ func dbUpdate(ctx context.Context, table, key string) error {
 
 func main() {
 	fmt.Println("==========================================")
-	fmt.Println(" 第三十五課：OpenTelemetry 分散式追蹤")
+	fmt.Println(" 第三十七課：OpenTelemetry 分散式追蹤")
 	fmt.Println("==========================================")
 	fmt.Println()
 
@@ -249,7 +260,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	defer shutdown(ctx)
+	defer shutdown(ctx) // TS: await sdk.shutdown()（通常掛在 process.on('SIGTERM')），確保 batch 裡的 Span 送出
 
 	// ──── 說明 OTel 概念 ────
 	fmt.Println("=== OpenTelemetry 核心概念 ===")

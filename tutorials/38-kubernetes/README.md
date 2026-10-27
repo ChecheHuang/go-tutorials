@@ -2,6 +2,8 @@
 
 > **一句話總結**：Kubernetes 是貨櫃碼頭的管理員——你只要說「我要 3 個 API 伺服器」，它會自動安排碼頭、搬運貨櫃、處理故障。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -521,6 +523,58 @@ helm install my-app ./chart   # Helm Chart（K8s 的套件管理器）
 ```
 
 ---
+
+## 對照 TypeScript
+
+K8s 的 YAML（Deployment、Service、Probe、HPA）**跟語言無關，Node 服務的寫法完全一樣**。差別在「容器裡跑的那個程式」要怎麼配合 K8s：
+
+| 面向 | Node | Go |
+|------|-----------|-----|
+| Image 內容 | `node` runtime + `node_modules` + 程式碼（常見數百 MB） | 單一靜態 binary，可用 `distroless` / `scratch`（常見 10–30 MB） |
+| 吃多核心 | 單執行緒，常用 `cluster` / PM2 在一個容器裡開多個 worker | 一個 process 自動用多核心（`GOMAXPROCS`） |
+| K8s 裡的建議 | **一個容器跑一個 Node process**，用 `replicas` / HPA 擴展，不要再套 PM2 cluster | 一個容器一個 binary，用 `replicas` / HPA 擴展 |
+| 收到 SIGTERM | `process.on('SIGTERM', ...)` → `server.close()` | `signal.NotifyContext(ctx, syscall.SIGTERM)` → `srv.Shutdown(ctx)` |
+| PID 1 問題 | `CMD ["npm","start"]` 時 npm 不會轉送訊號，要直接 `CMD ["node","server.js"]` 或用 `tini` / `--init` | 直接 `ENTRYPOINT ["/app"]`，binary 本身就是 PID 1 |
+| 記憶體 limit | V8 heap 上限要配合 limit 設 `--max-old-space-size`（新版 Node 會參考 cgroup，但仍建議明確設定） | Go 1.19+ 可設 `GOMEMLIMIT` 讓 GC 在接近 limit 時更積極 |
+
+```ts
+// TS（Node）：優雅關機
+import http from 'node:http';
+
+let ready = true;
+const server = http.createServer((req, res) => {
+  if (req.url === '/healthz') return res.end('ok');
+  if (req.url === '/readyz') { res.statusCode = ready ? 200 : 503; return res.end(); }
+  res.end('hello');
+});
+server.listen(8080);
+
+process.on('SIGTERM', () => {
+  ready = false;                       // readiness 先失敗，讓 Service 不再導流量進來
+  server.close(() => process.exit(0)); // 停止接新連線，等進行中的請求結束
+  setTimeout(() => process.exit(1), 25_000).unref(); // 低於 terminationGracePeriodSeconds
+});
+```
+
+```go
+// Go：優雅關機
+ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+defer stop()
+
+srv := &http.Server{Addr: ":8080", Handler: mux}
+go srv.ListenAndServe()
+
+<-ctx.Done() // 等到收到 SIGTERM
+shutdownCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+defer cancel()
+srv.Shutdown(shutdownCtx) // 停止接新連線，等進行中的請求結束
+```
+
+**心智轉換**：
+
+- **在 K8s 裡別再用 PM2 cluster 模式**。K8s 已經負責「開幾份、掛了重啟」，容器裡再套一層 process manager 會讓 CPU limit、健康檢查、Prometheus 指標都變得難以判讀。Node 和 Go 都是「一個容器一個 process，橫向擴展交給 K8s」。
+- **Node 的 Image 瘦身是大工程，Go 幾乎免費**。Node 要 multi-stage build、`npm ci --omit=dev`；Go 編好就是一個檔案，丟進 distroless 就結束，冷啟動也快很多，對 HPA 擴容很有利。
+- **優雅關機的流程兩邊一樣**：收到 SIGTERM → 停止接新請求 → 等進行中的請求完成 → 結束。差別只是 API 名稱；忘記處理的話，兩邊都會在 Rolling Update 時砍斷正在進行的請求。
 
 ## FAQ
 

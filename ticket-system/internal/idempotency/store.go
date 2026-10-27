@@ -36,6 +36,7 @@ func (e *entry) expired() bool {
 // 內部使用 sync.Map 來儲存已處理的 key，
 // sync.Map 針對「寫入少、讀取多」的場景有更好的效能，
 // 非常適合冪等性檢查（大部分請求是首次，只有少數是重複的）
+// TS: const processed = new Map<string, Entry>()。差別：Node 單執行緒，普通 Map 就不會有 race；Go 的多個 goroutine 會同時讀寫，所以要用 sync.Map（或 map + Mutex）。
 type Store struct {
 	processed sync.Map
 }
@@ -49,6 +50,7 @@ type Store struct {
 // 在 1000 req/s + 5min TTL 的場景下，前者只有 1 個 goroutine，後者會有 30 萬個
 func NewStore(ctx context.Context, cleanupInterval time.Duration) *Store {
 	s := &Store{}
+	// TS: const timer = setInterval(cleanup, interval); signal.addEventListener("abort", () => clearInterval(timer))。差別：這裡是開一個 goroutine + time.Ticker，靠 ctx.Done() 停下來。
 	go s.cleanupLoop(ctx, cleanupInterval)
 	return s
 }
@@ -95,10 +97,12 @@ func (s *Store) cleanupLoop(ctx context.Context, interval time.Duration) {
 //	// 執行付款邏輯...
 //	store.Mark("order:123")
 func (s *Store) Check(key string) bool {
+	// TS: 分散式環境常用 Redis `SET key 1 NX PX ttl` 搭配 idempotency-key middleware。差別：這裡是單機記憶體版，重啟就忘記，也不能跨多台 server 共用。
 	val, exists := s.processed.Load(key)
 	if !exists {
 		return false
 	}
+	// TS: const e = val as Entry。差別：sync.Map 存的是 any，取出時要做型別斷言；這裡只會存 *entry，所以直接斷言（不符會 panic）。
 	e := val.(*entry)
 	if e.expired() {
 		s.processed.Delete(key)
@@ -136,6 +140,48 @@ func (s *Store) MarkWithTTL(key string, ttl time.Duration) {
 		expireAt: time.Now().Add(ttl),
 	})
 	slog.Debug("冪等性標記（含 TTL）", "key", key, "ttl", ttl)
+}
+
+// TryMark 原子性地「檢查 + 標記」：key 尚未被標記時標記它並回傳 true，已被標記則回傳 false
+//
+// 跟 Check 再 Mark 的差別：Check 和 Mark 是兩個步驟，兩個 goroutine 可能同時 Check 到 false、
+// 然後都去執行；TryMark 用 LoadOrStore 保證同一個 key 只有一個人能拿到 true。
+// ttl 為 0 表示永不過期（直到呼叫 Unmark）
+//
+// 範例（每人每場只能有一筆進行中的訂單）：
+//
+//	if !store.TryMark("grab:event:1:user:alice", 0) {
+//	    return ErrConflict // 已經有一筆了
+//	}
+func (s *Store) TryMark(key string, ttl time.Duration) bool {
+	// TS: Redis 的 `SET key 1 NX`（只有不存在時才設定）。差別：這裡用 sync.Map.LoadOrStore 在單機記憶體裡做到同樣的原子性。
+	e := &entry{markedAt: time.Now()}
+	if ttl > 0 {
+		e.expireAt = e.markedAt.Add(ttl)
+	}
+
+	for {
+		actual, loaded := s.processed.LoadOrStore(key, e)
+		if !loaded {
+			slog.Debug("冪等性佔位成功", "key", key)
+			return true
+		}
+		old := actual.(*entry)
+		if !old.expired() {
+			return false
+		}
+		// 舊的已過期：只有成功把「那一筆過期的」換掉的人才算拿到
+		if s.processed.CompareAndSwap(key, old, e) {
+			slog.Debug("冪等性佔位成功（取代過期 key）", "key", key)
+			return true
+		}
+	}
+}
+
+// Unmark 移除標記，讓同一個 key 可以再被處理（例如訂單失敗後允許重新下單）
+func (s *Store) Unmark(key string) {
+	s.processed.Delete(key)
+	slog.Debug("冪等性移除標記", "key", key)
 }
 
 // Size 回傳目前儲存中的 key 數量（主要用於測試和監控）

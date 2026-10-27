@@ -2,6 +2,8 @@
 
 > **一句話總結**：切片（Slice）就像「可以伸縮的書架」——可以隨時加書或拿走書；映射（Map）就像「電話簿」——用名字快速查到電話號碼。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -256,6 +258,64 @@ type ArticleQuery struct {
     Keyword string    // 搜尋關鍵字
 }
 ```
+
+## 對照 TypeScript
+
+| 概念 | TypeScript | Go |
+|------|-----------|-----|
+| 動態陣列 | `number[]` | `[]int`（切片） |
+| 固定長度 | tuple `[number, number, number]`（只有型別層面） | 陣列 `[3]int`（真的固定，長度是型別的一部分） |
+| 建立 | `const a = [1, 2, 3]` | `a := []int{1, 2, 3}` |
+| 預留空間 | 通常不需要（`new Array(n)` 會產生空槽，少用） | `make([]int, 0, n)` |
+| 加元素 | `a.push(4)`（就地修改） | `a = append(a, 4)`（**要接回來**） |
+| 取一段 | `a.slice(1, 3)`（**複製**出新陣列） | `a[1:3]`（**共享**底層陣列，不複製） |
+| 複製 | `[...a]` / `a.slice()` | `b := make([]int, len(a)); copy(b, a)` 或 `slices.Clone(a)` |
+| 長度 | `a.length` | `len(a)`（另外還有 `cap(a)`） |
+| 越界讀取 | 回傳 `undefined` | **panic** |
+| filter / map | `a.filter(...)` / `a.map(...)` | 沒有內建，自己寫 `for` 迴圈 |
+| 排序 | `a.sort((x, y) => x - y)`（就地，預設**按字串**排） | `sort.Ints(a)` / `slices.Sort(a)`（就地，按數值） |
+| 字典 | `Map<string, number>` 或 `Record<string, number>` | `map[string]int` |
+| 讀不存在的 key | `undefined` | 該型別的**零值**（`0`、`""`…） |
+| 判斷 key 存在 | `m.has(k)` / `k in obj` | `v, ok := m[k]` |
+| 刪除 | `m.delete(k)` / `delete obj[k]` | `delete(m, k)` |
+| 遍歷順序 | `Map` 依**插入順序** | **刻意隨機** |
+| 未初始化 | `let m: Map<...>` 是 `undefined`，呼叫 `.set` 會 TypeError | `var m map[...]` 是 `nil`，讀 OK、**寫入 panic** |
+
+```ts
+// TS：slice() 會複製，push 就地修改，Map 記得插入順序
+const data = [10, 20, 30, 40, 50];
+const part = data.slice(1, 4);   // 新陣列
+part[0] = 999;                   // data 不受影響
+data.push(60);                   // 不用接回傳值
+
+const scores = new Map<string, number>([["小明", 85]]);
+console.log(scores.get("小華")); // undefined
+console.log(scores.has("小華")); // false
+for (const [name, s] of scores) console.log(name, s); // 依插入順序
+```
+
+```go
+// Go：[a:b] 共享底層陣列，append 要接回來，map 遍歷順序隨機
+data := []int{10, 20, 30, 40, 50}
+part := data[1:4]           // 跟 data 共用同一塊記憶體
+part[0] = 999               // data 變成 [10 999 30 40 50]！
+data = append(data, 60)     // 一定要接回來
+
+scores := map[string]int{"小明": 85}
+fmt.Println(scores["小華"]) // 0（零值，不是 undefined）
+_, ok := scores["小華"]
+fmt.Println(ok)             // false
+for name, s := range scores { // 每次執行順序可能不同
+	fmt.Println(name, s)
+}
+```
+
+**心智轉換**：
+
+- **`a[1:3]` 不是 `a.slice(1, 3)`**。TS 的 `slice()` 一定複製；Go 的切片運算只是開一扇看向同一塊記憶體的窗，改子切片會改到原本的資料。要獨立副本就用 `copy` 或 `slices.Clone`。
+- **讀不到不會給你 `undefined`**。Go 的 map 讀不存在的 key 會拿到零值，`if scores[name] == 0` 分不出「0 分」和「沒有這個人」，請用 `v, ok := m[k]`。
+- **不要依賴 map 的順序**。TS 的 `Map` 和物件（非數字 key）都保留插入順序，很多人不知不覺依賴它；Go 每次 `range` 都可能不同，要固定順序就先把 key 排序。
+- **越界是 panic，不是 `undefined`**。`a[10]` 在長度 5 的切片上會直接讓程式崩潰，存取前要確認 `i < len(a)`。
 
 ## 常見問題（FAQ）
 

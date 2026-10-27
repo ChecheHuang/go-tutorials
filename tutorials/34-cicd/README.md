@@ -2,6 +2,8 @@
 
 > **一句話總結**：CI/CD 就是把「手動測試、手動部署」全部交給機器自動完成，讓你每次 push 程式碼都能安心上線。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -511,6 +513,67 @@ gh workflow view ci.yml
 # 下載 artifact
 gh run download <run-id>
 ```
+
+## 對照 TypeScript
+
+| 概念 | Node / TypeScript 專案 | Go 專案 |
+|------|-----------|-----|
+| 安裝語言 | `actions/setup-node@v4`（`node-version: 20`、`cache: npm`） | `actions/setup-go@v5`（`go-version: "1.23"`、`cache: true`） |
+| 安裝依賴 | `npm ci`（依 `package-lock.json`） | `go mod download`（依 `go.sum`；`go build` / `go test` 也會自動下載） |
+| 型別檢查 | `tsc --noEmit`（獨立一步） | **編譯就是型別檢查**：`go build ./...`、`go vet ./...` |
+| 格式 | `prettier --check .`（規則可自訂） | `gofmt -l .` 輸出必須為空（官方唯一格式，沒得選） |
+| Lint | `eslint .` | `golangci-lint run`（整合 `govet`、`staticcheck`、`errcheck`…） |
+| 測試 + 覆蓋率 | `npm test -- --coverage`（Jest / Vitest） | `go test -coverprofile=coverage.out ./...`（內建） |
+| 競爭條件 | 沒有對應工具（單執行緒） | `go test -race` |
+| 建構產物 | `npm run build` → `dist/`，執行時還需要 `node_modules` | 一個**靜態二進位檔** |
+| 執行期 Docker 映像 | `node:20-alpine` + `npm ci --omit=dev`（通常上百 MB） | `FROM scratch` / distroless + 二進位檔（十幾 MB） |
+| 寫入版本號 | 環境變數或打包工具的 `define` | `-ldflags "-X main.version=${{ github.sha }}"` |
+
+```yaml
+# Node / TypeScript 專案
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci                    # 依 lockfile 安裝
+      - run: npx tsc --noEmit          # 型別檢查（獨立一步）
+      - run: npx prettier --check .    # 格式
+      - run: npx eslint .              # lint
+      - run: npm test -- --coverage    # 測試 + 覆蓋率
+      - run: npm run build             # 產出 dist/
+```
+
+```yaml
+# Go 專案
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: true
+      - run: test -z "$(gofmt -l .)"   # 格式（有任何未格式化的檔案就失敗）
+      - run: go vet ./...              # 編譯 + 靜態分析（同時就是型別檢查）
+      - uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+      - run: go test -race -coverprofile=coverage.out ./...   # 測試 + race + 覆蓋率
+      - run: CGO_ENABLED=0 go build -ldflags="-w -s" -o dist/app ./cmd/server
+```
+
+**心智轉換**：
+
+- **沒有獨立的「型別檢查」步驟**。TS 的 `tsc --noEmit` 和打包是兩回事；Go 的編譯器本身就做型別檢查，`go vet ./...` 會先編譯，型別錯誤直接失敗。
+- **格式沒有討論空間**。Node 專案要決定 prettier 設定（分號、引號、寬度）；Go 只有 `gofmt` 一種格式，CI 只要檢查「有沒有人忘了跑 gofmt」。
+- **部署的是一個檔案，不是一個資料夾**。Node 映像需要 Node runtime + `node_modules`；Go 編譯出靜態二進位檔（`CGO_ENABLED=0`），最後一階段可以用 `FROM scratch`，裡面連 shell 都沒有。
+- **`-race` 是 Go 獨有的必備檢查**。Node 單執行緒，不太需要擔心兩段程式同時改同一個變數；Go 的 goroutine 會真的平行執行，CI 裡加 `-race` 能抓到本機很難重現的 data race（代價是測試變慢）。
 
 ## FAQ
 

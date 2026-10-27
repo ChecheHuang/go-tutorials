@@ -40,6 +40,7 @@ func main() {
 	fmt.Println("=== 1. if 條件判斷 ===")
 
 	score := 85 // 假設考了 85 分
+	// TS: if (score >= 90) { ... }。Go 不寫小括號，而且條件一定要是 bool，沒有 if (score) 這種 truthy 判斷
 
 	if score >= 90 { // 條件：分數 >= 90？
 		fmt.Println("成績：A") // 條件成立才會執行
@@ -61,6 +62,7 @@ func main() {
 	fmt.Println("\n=== 2. if + 初始化語句 ===")
 
 	// 先算出 10 除以 3 的餘數，再判斷餘數是不是 0
+	// TS: 沒有這種語法，要先 const remainder = 10 % 3; 再 if。Go 的寫法讓 remainder 只活在 if/else 裡
 	if remainder := 10 % 3; remainder == 0 { // % 是取餘數運算符
 		fmt.Println("10 可以被 3 整除") // 餘數是 0 才會執行
 	} else {
@@ -81,6 +83,7 @@ func main() {
 	// for 初始化; 條件; 每次結束後做的事 { ... }
 	// 「從 i=0 開始，只要 i<5，每次 i 加 1」
 	fmt.Print("標準 for: ")
+	// TS: for (let i = 0; i < 5; i++)。一模一樣，只是拿掉小括號、let 換成 :=
 	for i := 0; i < 5; i++ { // i++ 等於 i = i + 1
 		fmt.Print(i, " ") // 印出：0 1 2 3 4
 	}
@@ -90,7 +93,7 @@ func main() {
 	// 「只要 count < 5，就繼續」
 	fmt.Print("while 風格: ")
 	count := 0      // 初始化放在外面
-	for count < 5 { // 只寫條件
+	for count < 5 { // 只寫條件（TS: while (count < 5)。Go 沒有 while 關鍵字）
 		fmt.Print(count, " ") // 印出：0 1 2 3 4
 		count++               // 自己手動加 1
 	}
@@ -101,7 +104,7 @@ func main() {
 	// 必須用 break 來跳出
 	fmt.Print("無限迴圈 + break: ")
 	n := 0
-	for { // 無限迴圈開始
+	for { // 無限迴圈開始（TS: while (true) { ... }）
 		if n >= 5 { // 當 n >= 5 時⋯
 			break // ← break = 「立刻跳出整個迴圈」
 		}
@@ -129,6 +132,7 @@ func main() {
 	fmt.Println("\n=== 4. 標籤式 break ===")
 
 	fmt.Println("在二維表格中找到 (1,2) 就停止：")
+	// TS: 一樣有標籤語法 outer: for (...) { ... break outer; }，只是 TS 很少人用
 outer: // ← 這是一個標籤，名字叫 outer（可以取任何名字）
 	for i := 0; i < 3; i++ { // 外層迴圈
 		for j := 0; j < 3; j++ { // 內層迴圈
@@ -152,6 +156,8 @@ outer: // ← 這是一個標籤，名字叫 outer（可以取任何名字）
 	// 遍歷字串：每個字元（character）
 	message := "Hello Go"
 	fmt.Println("遍歷字串 \"Hello Go\"：")
+	// TS: for (const [i, ch] of [...message].entries())。
+	//     差別：Go 的 index 是「位元組位置」，遇到中文會跳號（0, 3, 6⋯），TS 的 entries() 是連續的 0, 1, 2
 	for index, char := range message {
 		// index = 這個字元在字串中的位置（從 0 開始）
 		// char  = 這個字元的 Unicode 碼（rune 型別）
@@ -164,6 +170,7 @@ outer: // ← 這是一個標籤，名字叫 outer（可以取任何名字）
 	// 如果你不需要 index，用 _（底線）來忽略它
 
 	fmt.Print("只取值（忽略索引）: ")
+	// TS: for (const ch of "ABC")。TS 沒用到的變數頂多 lint 警告，Go 是直接編譯失敗，所以要用 _
 	for _, char := range "ABC" { // _ 忽略索引
 		fmt.Printf("%c ", char) // 印出：A B C
 	}
@@ -189,6 +196,8 @@ outer: // ← 這是一個標籤，名字叫 outer（可以取任何名字）
 
 	day := "星期三"
 
+	// TS: switch (day) { case "星期一": case "星期二": ... break; }
+	//     差別：TS 不寫 break 會穿透到下一個 case；Go 自動 break，多個值用逗號寫在同一個 case
 	switch day { // 根據 day 的值來選擇
 	case "星期一", "星期二", "星期三", "星期四", "星期五":
 		// 一個 case 可以匹配多個值（用逗號分隔）
@@ -204,7 +213,7 @@ outer: // ← 這是一個標籤，名字叫 outer（可以取任何名字）
 	// 不寫 switch 後面的值，直接在 case 裡寫條件
 	temperature := 32
 
-	switch { // 注意：switch 後面沒有值
+	switch { // 注意：switch 後面沒有值（TS: switch (true) { case temperature >= 35: ... }）
 	case temperature >= 35:
 		fmt.Println("天氣：酷熱 🔥")
 	case temperature >= 28:

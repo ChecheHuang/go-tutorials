@@ -2,6 +2,8 @@
 
 > **一句話總結**：套件（Package）就像「工具箱」——把相關的工具放在同一個箱子裡；模組（Module）就像「整間工廠」——一間工廠裡有很多不同的工具箱。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -249,6 +251,78 @@ cmd/
 | `go get <套件路徑>@v1.2.3` | 安裝指定版本 |
 | `go list -m all` | 列出所有依賴 |
 | `go mod vendor` | 把依賴複製到 vendor/ 目錄 |
+
+## 對照 TypeScript
+
+| 概念 | TypeScript / Node | Go |
+|------|-----------|-----|
+| 專案設定檔 | `package.json` | `go.mod` |
+| 鎖定檔 | `package-lock.json` / `pnpm-lock.yaml` | `go.sum`（記錄雜湊，不是完整版本樹） |
+| 安裝依賴 | `npm install express` | `go get github.com/gin-gonic/gin` |
+| 整理依賴 | 手動刪 / `npm prune` | `go mod tidy` |
+| 依賴放哪 | 專案內 `node_modules/` | 全域快取 `$GOPATH/pkg/mod`（專案內沒有） |
+| 模組單位 | **一個檔案**就是一個模組 | **一個資料夾**就是一個套件 |
+| 匯出 | `export function create() {}` | 名稱**大寫開頭**：`func Create()` |
+| 不匯出 | 不寫 `export` | 名稱**小寫開頭**：`func validate()` |
+| 匯入 | `import { create } from "./user"` | `import "blog-api/internal/user"`，用 `user.Create()` |
+| 匯入路徑 | 相對路徑 `./`、`../` | **模組路徑 + 資料夾路徑**，不用相對路徑 |
+| 別名 | `import * as str from "..."` | `import str "strings"` |
+| 只執行副作用 | `import "./polyfill"` | `import _ "net/http/pprof"` |
+| 預設匯出 | `export default` | **沒有** |
+| 沒用到的 import | lint 警告 / 被 bundler tree-shake 掉 | **編譯錯誤** |
+| 限制外部存取 | `package.json` 的 `exports` 欄位 | `internal/` 目錄（編譯器強制） |
+| 循環依賴 | 允許（但可能拿到 `undefined`） | **編譯錯誤** |
+
+```ts
+// user/service.ts —— TS：一個檔案 = 一個模組，用 export 決定公開什麼
+export interface User { name: string }
+
+export function createUser(name: string): User {
+  validate(name);
+  return { name };
+}
+
+function validate(name: string) {          // 沒 export → 外部看不到
+  if (!name) throw new Error("name required");
+}
+
+// main.ts
+import { createUser } from "./user/service";
+console.log(createUser("alice"));
+```
+
+```go
+// internal/user/service.go —— Go：一個資料夾 = 一個套件，用大小寫決定公開什麼
+package user
+
+type User struct{ Name string }
+
+func CreateUser(name string) (User, error) { // 大寫 → 外部可以用
+	if err := validate(name); err != nil {
+		return User{}, err
+	}
+	return User{Name: name}, nil
+}
+
+func validate(name string) error { // 小寫 → 只有 user 套件內部能用
+	if name == "" {
+		return errors.New("name required")
+	}
+	return nil
+}
+
+// cmd/server/main.go
+import "blog-api/internal/user"
+
+u, err := user.CreateUser("alice") // 一定帶著套件名稱 user. 呼叫
+```
+
+**心智轉換**：
+
+- **單位是資料夾，不是檔案**。同一個資料夾裡的所有 `.go` 檔都是同一個套件，彼此**不用 import** 就能互相使用（包含小寫的私有東西）。不要像 TS 一樣想「每個檔案 export 什麼」。
+- **沒有具名匯入**。不能 `import { CreateUser }`，只能匯入整個套件，再用 `user.CreateUser()` 呼叫。所以 Go 的函式命名會避免重複套件名（寫 `user.Create` 而不是 `user.CreateUser`）。
+- **循環依賴直接不給編譯**。TS 遇到循環 import 還能跑（只是某些值可能是 `undefined`）；Go 會逼你一開始就把依賴方向理清楚，這也是 Clean Architecture 分層在 Go 特別自然的原因。
+- **沒有 `node_modules`**。依賴下載到全域快取，`go.mod` + `go.sum` 就足以重現建置。
 
 ## 常見問題（FAQ）
 

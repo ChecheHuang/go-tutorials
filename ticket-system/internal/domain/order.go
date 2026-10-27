@@ -22,6 +22,9 @@ type Order struct {
 	Status    OrderStatus `json:"status" gorm:"size:20;not null;default:pending"`
 	CreatedAt time.Time   `json:"created_at"`
 	UpdatedAt time.Time   `json:"updated_at"`
+
+	// WALID 這筆訂單對應的 WAL 記錄（只在記憶體中隨 MQ 訊息傳遞，不存 DB、不回給前端）
+	WALID uint64 `json:"-" gorm:"-"`
 }
 
 // OrderView 訂單查詢視圖（CQRS Read Model）
@@ -47,6 +50,10 @@ type OrderCommand struct {
 type OrderWriteRepository interface {
 	Create(order *Order) error
 	UpdateStatus(id uint, status OrderStatus) error
+	// HasActiveOrder 使用者在該活動是否已有進行中（pending）或已付款（paid）的訂單
+	HasActiveOrder(eventID uint, userID string) (bool, error)
+	// CancelPending 把使用者在該活動卡在 pending 的訂單改成 cancelled（崩潰恢復用），回傳影響筆數
+	CancelPending(eventID uint, userID string) (int64, error)
 }
 
 // OrderReadRepository 查詢用 Repository（CQRS Read）

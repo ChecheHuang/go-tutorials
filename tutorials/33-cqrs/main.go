@@ -23,7 +23,7 @@
 //   當前狀態 = 重播所有事件的結果
 //   優點：完整的審計日誌、可以還原任意時間點的狀態
 //
-// 執行方式：go run ./tutorials/37-cqrs
+// 執行方式：go run ./tutorials/33-cqrs
 // ==========================================================================
 
 package main
@@ -50,6 +50,9 @@ const (
 )
 
 // Event 領域事件（不可變，記錄「發生了什麼」）
+// TS: 常寫成 discriminated union：type Event = { type: "ArticleCreated"; data: {...} } | { type: "ArticlePublished"; ... }。
+//
+//	差別：TS 在 switch (e.type) 裡會自動收窄 data 型別；這裡的 Data any 要靠執行期型別斷言。
 type Event struct {
 	ID          string    // 事件唯一 ID
 	Type        EventType // 事件類型
@@ -80,6 +83,7 @@ type ArticleUpdatedData struct {
 // ==========================================================================
 
 // Article 聚合根（純領域邏輯，不關心持久化）
+// TS: @nestjs/cqrs 的 class Article extends AggregateRoot。差別：Go 沒有基底類別可繼承，pendingEvents 要自己管
 type Article struct {
 	ID        string
 	Title     string
@@ -103,7 +107,7 @@ func NewArticle(id, title, content, authorID string) (*Article, error) {
 
 	a := &Article{}
 	// 套用事件（所有狀態變更都通過事件）
-	a.applyEvent(Event{
+	a.raise(Event{
 		ID:          fmt.Sprintf("evt-%s-1", id),
 		Type:        EventArticleCreated,
 		AggregateID: id,
@@ -116,12 +120,13 @@ func NewArticle(id, title, content, authorID string) (*Article, error) {
 
 func (a *Article) Publish() error {
 	if a.Status == "published" {
+		// TS: Nest 習慣 throw new Error(...)；Go 是把業務規則錯誤當回傳值
 		return errors.New("文章已經發布")
 	}
 	if a.Status == "deleted" {
 		return errors.New("已刪除的文章無法發布")
 	}
-	a.applyEvent(Event{
+	a.raise(Event{
 		ID:          fmt.Sprintf("evt-%s-%d", a.ID, a.Version+1),
 		Type:        EventArticlePublished,
 		AggregateID: a.ID,
@@ -136,7 +141,7 @@ func (a *Article) Update(title, content string) error {
 	if a.Status == "deleted" {
 		return errors.New("已刪除的文章無法修改")
 	}
-	a.applyEvent(Event{
+	a.raise(Event{
 		ID:          fmt.Sprintf("evt-%s-%d", a.ID, a.Version+1),
 		Type:        EventArticleUpdated,
 		AggregateID: a.ID,
@@ -149,9 +154,10 @@ func (a *Article) Update(title, content string) error {
 
 // applyEvent 套用事件到聚合根狀態（這是 Event Sourcing 的核心）
 func (a *Article) applyEvent(evt Event) {
+	// TS: Nest 的 this.apply(event) 會依命名慣例自動呼叫 onArticleCreatedEvent()。Go 沒有這種魔法，用 switch 明寫
 	switch evt.Type {
 	case EventArticleCreated:
-		d := evt.Data.(ArticleCreatedData)
+		d := evt.Data.(ArticleCreatedData) // TS: const d = e.data（已被 union 收窄）。Go 斷言錯了會 panic
 		a.ID = evt.AggregateID
 		a.Title = d.Title
 		a.Content = d.Content
@@ -180,6 +186,12 @@ func (a *Article) applyEvent(evt Event) {
 	}
 
 	a.Version = evt.Version
+}
+
+// raise 產生「新」事件：套用到狀態，並放進待儲存清單
+// 重播歷史事件時只呼叫 applyEvent，不能用 raise，否則舊事件會被重複寫回 EventStore
+func (a *Article) raise(evt Event) {
+	a.applyEvent(evt)
 	a.pendingEvents = append(a.pendingEvents, evt)
 }
 
@@ -195,8 +207,9 @@ func (a *Article) TakePendingEvents() []Event {
 // ==========================================================================
 
 // EventStore 儲存所有事件（這是 Event Sourcing 的「資料庫」）
+// TS: @nestjs/cqrs 不提供 event store，通常搭配 EventStoreDB 或自建 events 表
 type EventStore struct {
-	mu     sync.RWMutex
+	mu     sync.RWMutex       // TS: Node 單執行緒，記憶體內的 Map 不用鎖；Go 多個 goroutine 會同時讀寫
 	events map[string][]Event // AggregateID → 事件列表
 }
 
@@ -215,6 +228,7 @@ func (es *EventStore) Append(aggregateID string, events []Event, expectedVersion
 		currentVersion = existing[len(existing)-1].Version
 	}
 
+	// TS: 一樣要自己做樂觀鎖。單執行緒擋不住「多台機器」或「await 之間被插隊」，所以 TS 也需要這個檢查
 	if currentVersion != expectedVersion {
 		return fmt.Errorf("版本衝突：預期 %d，實際 %d", expectedVersion, currentVersion)
 	}
@@ -267,6 +281,7 @@ func NewArticleReadModel() *ArticleReadModel {
 }
 
 // Apply 根據事件更新讀側模型（Event Handler）
+// TS: @EventsHandler(ArticleCreatedEvent, ArticlePublishedEvent) class ArticleViewProjection implements IEventHandler { handle(e) {...} }
 func (rm *ArticleReadModel) Apply(evt Event) {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
@@ -363,6 +378,9 @@ func (s *CommandService) CreateArticle(id, title, content, authorID string) erro
 }
 
 // PublishArticle 發布文章命令
+// TS: @CommandHandler(PublishArticleCommand) class ... { async execute(cmd) {...} }，再用 commandBus.execute(cmd) 觸發。
+//
+//	差別：Go 沒有 Bus，命令就是一個方法；呼叫錯了編譯期就會發現。
 func (s *CommandService) PublishArticle(id string) error {
 	// 從事件重建聚合根（Event Sourcing 的核心）
 	events := s.eventStore.GetEvents(id)
@@ -419,7 +437,7 @@ func (s *QueryService) GetArticle(id string) (*ArticleView, error) {
 
 func main() {
 	fmt.Println("==========================================")
-	fmt.Println(" 第三十七課：CQRS + Event Sourcing")
+	fmt.Println(" 第三十三課：CQRS + Event Sourcing")
 	fmt.Println("==========================================")
 
 	// 初始化
@@ -465,6 +483,7 @@ func main() {
 	fmt.Println("\n=== 2. 查詢（Query Side）===")
 	fmt.Println()
 
+	// TS: await this.queryBus.execute(new GetPublishedArticlesQuery())
 	published := queryService.GetPublishedArticles()
 	fmt.Printf("已發布的文章（共 %d 篇）：\n", len(published))
 	for _, a := range published {

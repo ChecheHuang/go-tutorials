@@ -2,6 +2,8 @@
 
 > **一句話總結**：單元測試就是「自動化的品質檢查員」，寫一次，每次改程式碼後都能自動確認沒有壞掉。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -264,6 +266,81 @@ func TestUserUsecase_Login(t *testing.T) {
 }
 ```
 
+## 對照 TypeScript
+
+| 概念 | TypeScript（Jest / Vitest） | Go |
+|------|-----------|-----|
+| 測試框架 | 要安裝 `jest` / `vitest`（第三方） | 標準庫 `testing`，`go test` 內建 |
+| 檔案命名 | `*.test.ts` / `*.spec.ts`（可設定） | 固定 `*_test.go`，`go build` 會自動排除 |
+| 測試單位 | `test("加法", () => { ... })` | `func TestAdd(t *testing.T) { ... }`（名字必須 `Test` 開頭） |
+| 分組 / 子測試 | `describe(...)` 包 `it(...)` | `t.Run("名稱", func(t *testing.T) { ... })` |
+| 斷言 | `expect(x).toBe(5)` | 標準庫沒有斷言：`if x != 5 { t.Errorf(...) }`；想要類似寫法用 testify 的 `assert.Equal(t, 5, x)` |
+| 斷言失敗後 | `expect` 丟例外，**這個 test 立刻中止** | `t.Errorf` **繼續跑**；`t.Fatalf`（或 testify 的 `require`）才中止 |
+| 參數化測試 | `test.each([...])("%s", ...)` | 表格驅動：`[]struct{...}` + `for` + `t.Run` |
+| Mock | `vi.fn()` / `jest.mock("./repo")` 動態替換模組 | 沒有模組替換魔法：靠**介面 + 手寫假實作**（或 mockery / gomock 產生） |
+| 測 HTTP | `supertest(app).get("/users")` | `httptest.NewRequest` + `httptest.NewRecorder`，直接呼叫 handler |
+| 覆蓋率 | `vitest --coverage`（要裝 provider） | `go test -cover` 內建 |
+
+```ts
+// TS + Vitest：describe / it.each / expect
+import { describe, it, expect, vi } from "vitest";
+import { add, UserService } from "./main";
+
+describe("add", () => {
+  it.each([
+    { name: "正數相加", a: 2, b: 3, want: 5 },
+    { name: "負數相加", a: -1, b: -2, want: -3 },
+  ])("$name", ({ a, b, want }) => {
+    expect(add(a, b)).toBe(want); // 失敗就丟例外，這個 case 立刻結束
+  });
+});
+
+it("mock repo", async () => {
+  const repo = { findById: vi.fn().mockResolvedValue({ name: "Alice" }) };
+  const svc = new UserService(repo);
+  expect((await svc.getUser(1)).name).toBe("Alice");
+  expect(repo.findById).toHaveBeenCalledWith(1);
+});
+```
+
+```go
+// Go：表格 + t.Run，比較用 if，Mock 是自己寫的 struct
+func TestAdd(t *testing.T) {
+	tests := []struct {
+		name       string
+		a, b, want int
+	}{
+		{"正數相加", 2, 3, 5},
+		{"負數相加", -1, -2, -3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Add(tt.a, tt.b); got != tt.want {
+				t.Errorf("Add(%d, %d) = %d，期望 %d", tt.a, tt.b, got, tt.want) // 記錄後繼續
+			}
+		})
+	}
+}
+
+func TestGetUser(t *testing.T) {
+	svc := NewUserService(newMockRepo()) // 只要實作 UserRepository 介面就能注入
+	user, err := svc.GetUser(1)
+	if err != nil {
+		t.Fatalf("不應該有錯誤: %v", err) // 後面要用 user，所以這裡必須停
+	}
+	if user.Name != "Alice" {
+		t.Errorf("名稱 = %s，期望 Alice", user.Name)
+	}
+}
+```
+
+**心智轉換**：
+
+- **`t.Errorf` 不會中止測試**。Jest 的 `expect` 失敗會丟例外、直接跳出；Go 的 `t.Errorf` 只是「記一筆」然後繼續往下跑。如果後面的程式碼依賴前面成功（例如要用 `user.Name`），要改用 `t.Fatalf`，否則會接著 nil pointer panic。
+- **沒有 `jest.mock()` 這種模組替換**。Go 不能在執行期把 import 換掉，所以「可測試」要在設計時就準備好：依賴**介面**、用建構函式注入。這也是為什麼前面幾課一直強調依賴注入。
+- **表格驅動 ≈ `test.each`，但更常用**。在 Go 社群幾乎所有多案例測試都寫成表格，而且 `t.Run` 的名稱可以直接拿來 `-run TestAdd/正數相加` 單獨執行。
+- **測試和程式碼放同一個資料夾、同一個 package**。不像 TS 常見的 `__tests__/` 目錄；`_test.go` 放在旁邊，就能存取同 package 的小寫（未匯出）函式。
+
 ## 常見問題 FAQ
 
 ### Q: 為什麼測試函式的名稱要以 `Test` 大寫開頭？
@@ -291,4 +368,4 @@ Go 內建的 `testing` 套件已經夠用了。`testify` 提供更方便的斷�
 
 ## 下一課預告
 
-**第十八課：Docker 部署（Docker Deployment）** —— 學習如何把 Go 應用程式「打包」成 Docker 容器，做到「在我電腦上可以跑，在任何電腦上都可以跑」。
+**第二十課：Config 管理（Configuration Management）** —— 學習用環境變數、`.env` 和 viper 讀取 YAML 設定，讓同一份程式碼能在開發、測試、正式環境運行，而且密碼不會被寫死在程式碼裡。

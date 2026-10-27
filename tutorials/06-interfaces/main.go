@@ -40,6 +40,9 @@ type Shape interface { // 用 interface 關鍵字定義介面
 	Perimeter() float64 // 合約條款 2：必須有計算周長的方法，回傳 float64
 }
 
+// TS: interface Shape { area(): number; perimeter(): number }
+//     差別：Go 的 interface 只能放「方法」，不能像 TS 放 { name: string } 這種欄位（欄位是 struct 的事）
+
 // ========================================
 // 2. 實作介面（隱式實作 — 不需要寫 implements！）
 // ========================================
@@ -48,6 +51,9 @@ type Shape interface { // 用 interface 關鍵字定義介面
 // 只要你的型別有 Area() 和 Perimeter() 方法，你就是 Shape。
 // 這就像：你不需要跟人說「我是外送員」，
 // 只要你能接單、能送餐，你就是外送員。
+//
+// TS: 這跟 TS 的 structural typing 一樣——class 沒寫 implements，只要形狀對就能當 Shape 用。
+//     差別是 TS 還「可以」選擇寫 implements，Go 連這個關鍵字都沒有。
 
 // Circle 是圓形結構體
 type Circle struct { // 定義一個圓形的結構體
@@ -109,6 +115,9 @@ func printShapeInfo(s Shape) { // 參數型別是 Shape「介面」，不是某�
 
 // printAnything 接收任何型別的值
 // 用 any（空介面）作為參數型別，什麼都能傳進來
+// TS: Go 的 any 行為像 TS 的 unknown——什麼都能傳進來，但不能直接 value.Area()，要先斷言。
+//
+//	TS 的 any 那種「什麼都能點」的行為，Go 沒有。
 func printAnything(value any) { // any 等於 interface{}，接受任何型別
 	fmt.Printf("  型別: %-10T 值: %v\n", value, value) // %T 印出型別名稱，%v 印出值
 }
@@ -126,6 +135,10 @@ func printAnything(value any) { // any 等於 interface{}，接受任何型別
 // 危險寫法（不建議）：
 //   value := something.(string)
 //   如果型別不對，直接 panic！
+//
+// TS: 看起來像 `v as string`，但完全不同！
+//     TS 的 as 不檢查，只是騙編譯器；Go 的 v.(string) 在執行期「真的檢查」。
+//     comma-ok 寫法最接近 TS 的 `if (typeof v === "string") { ... }`
 
 // describeValue 示範安全的型別斷言（comma-ok 模式）
 func describeValue(v any) { // 接收 any 型別的參數
@@ -156,6 +169,8 @@ func describeValue(v any) { // 接收 any 型別的參數
 
 // classifyValue 使用型別 switch 來分類不同型別的值
 func classifyValue(v any) string { // 接收 any，回傳字串描述
+	// TS: 相當於一串 if (typeof v === "number") ... else if (typeof v === "string") ...，
+	//     而且每個分支裡 val 會自動收窄成該型別（像 TS 的 type narrowing）
 	switch val := v.(type) { // v.(type) 取出具體型別，val 在每個 case 中是對應的型別
 	case int: // 如果 v 是 int
 		return fmt.Sprintf("整數 %d", val) // val 在這裡自動是 int 型別
@@ -165,7 +180,7 @@ func classifyValue(v any) string { // 接收 any，回傳字串描述
 		return fmt.Sprintf("布林 %t", val) // val 在這裡自動是 bool 型別
 	case float64: // 如果 v 是 float64
 		return fmt.Sprintf("浮點數 %.2f", val) // val 在這裡自動是 float64 型別
-	case Shape: // 也可以判斷是否滿足某個介面！
+	case Shape: // 也可以判斷是否滿足某個介面！（TS 做不到：TS 的 interface 編譯後就消失，只能 instanceof class）
 		return fmt.Sprintf("形狀（面積=%.2f）", val.Area()) // val 在這裡是 Shape 介面型別
 	default: // 以上全都不符合
 		return fmt.Sprintf("未知型別 %T", val) // %T 印出實際的型別名稱
@@ -269,6 +284,9 @@ func (r *DatabaseUserRepository) FindByID(id int) (*User, error) { // 資料庫�
 // - 測試時注入 MemoryRepository（不需要真資料庫）
 // - 生產環境注入 DatabaseRepository（連接真資料庫）
 // - Service 的程式碼完全不用改！
+//
+// TS: 等同 NestJS / 手寫 DI 的 constructor(private repo: UserRepository) {}。
+//     差別是 Go 沒有裝飾器、沒有 DI 容器，就是在 main.go 手動 New 好再傳進去。
 
 // UserService 代表業務邏輯層（對應部落格專案的 Usecase 層）
 type UserService struct { // 使用者服務結構體
@@ -401,6 +419,7 @@ func main() { // 程式的入口點
 	// ========================================
 	fmt.Println("\n=== 7. 介面的零值 ===") // 印出區塊標題
 
+	// TS: let s: Shape | undefined; s.area() → TypeError。Go 編譯會過，但執行時 panic，要自己檢查 nil
 	var s Shape                    // 宣告一個 Shape 介面變數，沒有賦值
 	fmt.Println("  Shape 的零值:", s) // 印出 <nil>（介面的零值是 nil）
 

@@ -2,6 +2,8 @@
 
 > **一句話總結**：生產環境不用 SQLite——學會 PostgreSQL、設計好的 Schema、和正確的索引，是後端工程師的基本功。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -456,6 +458,60 @@ article_tags 表   → 多對多關聯表，符合 1NF
   生產環境 → PostgreSQL + Connection Pooling
   切換方式 → 只改 main.go 的 DB 初始化（Clean Architecture 好處）
 ```
+
+## 對照 TypeScript
+
+| 概念 | TypeScript（Node） | Go |
+|------|-----------|-----|
+| PostgreSQL 驅動 | `pg`（node-postgres） | `pgx` / GORM 的 `gorm.io/driver/postgres` |
+| 換資料庫 | Prisma：改 `datasource db { provider = "postgresql" }` + `DATABASE_URL` | 改 import 和 `gorm.Open(postgres.Open(dsn))` |
+| 連線池 | `new Pool({ max: 20, idleTimeoutMillis: 30000 })`；Prisma 用 URL 的 `connection_limit` | `*sql.DB` 本身就是池：`SetMaxOpenConns` / `SetMaxIdleConns` / `SetConnMaxLifetime` |
+| 預設池大小 | `pg.Pool` 預設 `max: 10` | `database/sql` 預設 **不限制**開啟連線數（`MaxOpenConns = 0`），閒置只留 2 條 |
+| 參數化查詢 | `pool.query("... WHERE id = $1", [id])` | 原生 `db.Query("... WHERE id = $1", id)`；GORM 寫 `?` 會自動轉換 |
+| 宣告索引 | Prisma `@@index([userId, createdAt])`；TypeORM `@Index(["userId", "createdAt"])` | `gorm:"index:idx_user_created"` 寫在兩個欄位上（`priority` 控制順序） |
+| 遷移 | `prisma migrate deploy` / TypeORM migrations / node-pg-migrate | golang-migrate / goose |
+| 交易隔離等級 | `prisma.$transaction(fn, { isolationLevel: "Serializable" })` | `db.Transaction(fn, &sql.TxOptions{Isolation: sql.LevelSerializable})` |
+
+```ts
+// TS（node-postgres）：Pool 要自己建立
+import { Pool } from "pg";
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  max: 25,                     // 最多 25 條連線
+  idleTimeoutMillis: 60_000,   // 閒置 1 分鐘就關掉
+});
+
+const { rows } = await pool.query(
+  "SELECT id, title FROM articles WHERE user_id = $1 ORDER BY created_at DESC",
+  [userId],
+);
+```
+
+```go
+// Go（GORM + PostgreSQL）：gorm.Open 回來的底層 *sql.DB 已經是連線池
+dsn := "host=localhost user=postgres password=xxx dbname=blog port=5432 sslmode=disable"
+db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+if err != nil {
+	log.Fatal(err)
+}
+
+sqlDB, _ := db.DB()
+sqlDB.SetMaxOpenConns(25)                  // 不設的話預設是「不限制」
+sqlDB.SetMaxIdleConns(5)
+sqlDB.SetConnMaxIdleTime(time.Minute)
+sqlDB.SetConnMaxLifetime(5 * time.Minute)
+
+var articles []Article
+db.Where("user_id = ?", userID).Order("created_at DESC").Find(&articles)
+```
+
+**心智轉換**：
+
+- **`*sql.DB` 不是「一條連線」，是整個池**。在 Node 你會區分 `Client`（單條）和 `Pool`；Go 的 `sql.Open` / `gorm.Open` 回來的就是池，整個程式只建一次、到處共用，不要每個請求都 `Open` 一次。
+- **Go 預設不限制連線數，要自己設上限**。`pg.Pool` 預設最多 10 條；Go 的 `database/sql` 預設 `MaxOpenConns = 0`（無上限），流量一大就可能把 PostgreSQL 的 `max_connections` 用光。上線前一定要設 `SetMaxOpenConns`。
+- **池真的會被「同時」用**。Node 單執行緒，但 `await` 期間其他請求仍會借用池裡的其他連線；Go 每個請求是獨立的 goroutine，在多核心上真正平行執行，池的大小直接決定同時打進資料庫的查詢數。
+- **Schema 設計、索引、EXPLAIN 跟語言無關**。這一課大部分內容（正規化、最左前綴、Seq Scan vs Index Scan）在 Prisma / TypeORM 一樣適用；ORM 只是幫你產生 SQL，慢查詢一樣要用 `EXPLAIN ANALYZE` 看。
 
 ## 常見問題 FAQ
 

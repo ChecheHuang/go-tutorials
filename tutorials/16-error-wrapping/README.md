@@ -2,6 +2,8 @@
 
 > **一句話總結**：用 `%w` 包裝錯誤，保留完整錯誤鏈；用 `errors.Is/As` 穿透任意層數判斷錯誤類型。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -489,6 +491,76 @@ func handleError(c *gin.Context, err error) {
     }
 }
 ```
+
+## 對照 TypeScript
+
+| 概念 | TypeScript（ES2022+ / Node 16.9+） | Go |
+|------|-----------|-----|
+| 包裝並保留原錯誤 | `new Error("getUser: 失敗", { cause: err })` | `fmt.Errorf("getUser: %w", err)` |
+| 只留文字、丟掉原錯誤 | `` new Error(`getUser: ${err.message}`) `` | `fmt.Errorf("getUser: %v", err)` |
+| 訊息裡含原錯誤嗎 | **不會**自動串接，`message` 只有你寫的那句 | **會**，`%w` 的位置直接嵌入內層訊息 |
+| 往下一層 | `err.cause` | `errors.Unwrap(err)` |
+| 鏈中是否有某個錯誤值 | 沒有內建，要自己沿 `cause` 迴圈比對 | `errors.Is(err, ErrNotFound)` |
+| 鏈中是否有某種錯誤型別 | 沒有內建；`instanceof` 只看最外層 | `errors.As(err, &appErr)` |
+| 預定義錯誤 | 自訂 class（`class NotFoundError extends Error`）或 `code` 屬性（如 Node 的 `"ENOENT"`） | sentinel：`var ErrNotFound = errors.New(...)` |
+| 帶欄位的錯誤 | `class AppError extends Error { constructor(public code: string, public status: number) {...} }` | `type AppError struct{ Code string; Status int; Cause error }` |
+| 多個錯誤 | `new AggregateError([e1, e2], "msg")` | `errors.Join(e1, e2)` / 多個 `%w` / `Unwrap() []error` |
+| 錯誤怎麼傳遞 | `throw` / `Promise.reject` | 當成**回傳值** `return nil, err` |
+
+```ts
+// TS：cause 鏈要自己走
+class AppError extends Error {
+  constructor(public code: string, public status: number, options?: { cause?: unknown }) {
+    super(code, options);
+  }
+}
+const ErrNotFound = new Error("記錄不存在");
+
+function findUser(id: number): never {
+  throw new Error(`findUser(id=${id})`, { cause: ErrNotFound });
+}
+
+function isInChain(err: unknown, target: unknown): boolean {
+  for (let e = err; e; e = e instanceof Error ? e.cause : undefined) {
+    if (e === target) return true;
+  }
+  return false;
+}
+
+try {
+  findUser(42);
+} catch (err) {
+  console.log(isInChain(err, ErrNotFound)); // true，但要自己寫這個 helper
+  console.log((err as Error).message);      // "findUser(id=42)" ← 不含 cause 的訊息
+}
+```
+
+```go
+// Go：標準庫內建走鏈
+var ErrNotFound = errors.New("記錄不存在")
+
+func findUser(id int) error {
+	return fmt.Errorf("findUser(id=%d): %w", id, ErrNotFound)
+}
+
+func main() {
+	err := findUser(42)
+	fmt.Println(errors.Is(err, ErrNotFound)) // true，標準庫直接支援
+	fmt.Println(err)                         // "findUser(id=42): 記錄不存在" ← 訊息自動串起來
+
+	var appErr *AppError
+	if errors.As(err, &appErr) { // 鏈中有 *AppError 才會進來
+		fmt.Println(appErr.Status)
+	}
+}
+```
+
+**心智轉換**：
+
+- **`%w` ≈ `{ cause }`，但訊息會串在一起**。TS 的 `cause` 是另一個屬性，`message` 不會自動包含它；Go 的 `%w` 把內層訊息直接嵌入字串，所以每層只要寫「我在做什麼」，不需要再重複內層內容。
+- **`errors.Is` / `errors.As` 是 TS 沒有的超能力**。在 TS 判斷「這個錯誤最底下是不是 NotFound」通常得自己寫迴圈沿 `cause` 往下找；`instanceof` 只會看最外層。Go 標準庫直接幫你穿透任意層數。
+- **比對的是「值」或「型別」，不是訊息字串**。TS 常見 `err.message.includes("not found")`；Go 一律用 `errors.Is` / `errors.As`，訊息只給人看。
+- **沒有 `try/catch` 會幫你往上冒泡**。TS 不 catch 錯誤就自動往上丟；Go 的錯誤是普通回傳值，每一層都要明確 `return ..., fmt.Errorf("...: %w", err)`，忘了包裝或忘了回傳，鏈就斷了。
 
 ## FAQ
 

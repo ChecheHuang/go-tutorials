@@ -31,6 +31,8 @@ func main() {
 	var age int = 25           // int = 整數（integer），沒有小數點的數字
 	var height float64 = 165.5 // float64 = 浮點數，有小數點的數字（64 代表精度）
 	var isStudent bool = true  // bool = 布林值，只有 true（是）或 false（否）
+	// TS: let name: string = "Alice"; let age: number = 25; let isStudent: boolean = true
+	//     差別：Go 的型別寫在名字「後面」，而且 TS 的 number 在 Go 分成 int / float64
 
 	// fmt.Println() 會把括號裡的東西印到螢幕上，印完會自動換行
 	fmt.Println("=== 1. var 宣告 ===")
@@ -50,6 +52,7 @@ func main() {
 	score := 95    // Go 看到 95 是整數，自動判斷為 int
 	pi := 3.14159  // Go 看到有小數點，自動判斷為 float64
 	passed := true // Go 看到 true，自動判斷為 bool
+	// TS: let city = "台北"（型別推論）。注意 := 對應的是 let，不是 const，之後還能改值
 
 	fmt.Println("\n=== 2. := 短變數宣告（最常用）===")
 	fmt.Println("城市:", city)   // 印出：城市: 台北
@@ -73,6 +76,7 @@ func main() {
 	var defaultFloat float64 // 沒給值 → 自動是 0
 	var defaultString string // 沒給值 → 自動是 ""
 	var defaultBool bool     // 沒給值 → 自動是 false
+	// TS: let x: number; → undefined。Go 沒有 undefined，基本型別永遠有值，不需要 x ?? 0
 
 	fmt.Println("\n=== 3. 零值（Zero Value）===")
 	fmt.Println("int 零值:", defaultInt)               // 0
@@ -89,6 +93,8 @@ func main() {
 	const maxRetries = 3       // 最大重試次數（不能改）
 	const appName = "Blog API" // 應用程式名稱（不能改）
 	const version = 1.0        // 版本號（不能改）
+	// TS: const maxRetries = 3。但 Go 的 const 只能放數字/字串/布林這類編譯期常數，
+	//     不能像 TS 寫 const user = { name: "A" }
 
 	fmt.Println("\n=== 4. 常數（Constants）===")
 	fmt.Println("應用名稱:", appName)      // Blog API
@@ -115,7 +121,8 @@ func main() {
 	fmt.Println("信箱:", email)    // xiaoming@example.com
 
 	// 也可以一行同時宣告多個變數（用逗號分隔）
-	x, y, z := 1, 2, 3                // 同時建立三個 int 變數
+	x, y, z := 1, 2, 3 // 同時建立三個 int 變數
+	// TS: let [x, y, z] = [1, 2, 3]（陣列解構）；Go 是語言內建的多重賦值，沒有陣列
 	fmt.Println("x, y, z =", x, y, z) // x, y, z = 1 2 3
 
 	// ========================================
@@ -128,6 +135,8 @@ func main() {
 	intValue := 42                             // 這是 int
 	floatValue := float64(intValue)            // 把 int 轉成 float64，語法：目標型別(值)
 	stringValue := fmt.Sprintf("%d", intValue) // 把 int 轉成 string（用 Sprintf 格式化）
+	// TS: const f = intValue; const s = String(intValue)，TS 的 number 不分整數小數，也常自動轉型
+	//     Go 一律要明寫 float64(x)；而且 string(42) 會得到字元 "*"，不是 "42"！要用 Sprintf 或 strconv.Itoa
 
 	fmt.Println("\n=== 6. 型別轉換 ===")
 	fmt.Println("int:", intValue)          // 42
@@ -159,6 +168,7 @@ func main() {
 	// 在我們的部落格專案中，ID 用的是 uint（無號整數）
 	// 因為 ID 不可能是負數
 
+	// TS: 只有 number（64 位元浮點數）和 bigint，沒有 int8 / uint 這種分尺寸的整數
 	var id uint = 1            // uint：無號整數，只能是 0 或正數
 	var smallNumber int8 = 127 // int8 最大只能存 127
 
@@ -176,7 +186,7 @@ func main() {
 
 	// (1) Println：印出來 + 自動換行
 	//     最簡單，日常最常用
-	fmt.Println("這是 Println，印完會自動換行")
+	fmt.Println("這是 Println，印完會自動換行") // TS: console.log("...")
 
 	// (2) Printf：格式化輸出（不會自動換行，要自己加 \n）
 	//     用 %s、%d 等「佔位符」來插入變數的值
@@ -191,11 +201,11 @@ func main() {
 
 	// (3) Sprintf：跟 Printf 一樣格式化，但「不會印出來」
 	//     它會把結果「存成字串」回傳給你
-	greeting := fmt.Sprintf("你好，%s！歡迎來到 %s", name, appName)
-	fmt.Println(greeting) // 你好，Alice！歡迎來到 Blog API
+	greeting := fmt.Sprintf("你好，%s！歡迎來到 %s", name, appName) // TS: `你好，${name}！歡迎來到 ${appName}`
+	fmt.Println(greeting)                                   // 你好，Alice！歡迎來到 Blog API
 
 	// 超實用：%T 可以查看任何變數的型別
-	fmt.Println("\n--- 型別檢查 ---")
+	fmt.Println("\n--- 型別檢查 ---")                // TS: typeof name → "string"；Go 用 %T 印出型別名稱
 	fmt.Printf("name 的型別是 %T\n", name)           // string
 	fmt.Printf("age 的型別是 %T\n", age)             // int
 	fmt.Printf("height 的型別是 %T\n", height)       // float64

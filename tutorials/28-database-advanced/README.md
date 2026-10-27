@@ -2,6 +2,8 @@
 
 > **一句話總結**：學會索引、N+1、Migration 這三個技能，你的資料庫效能可以提升 100 倍，程式也更容易維護。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -298,6 +300,70 @@ if err := tx.Create(&badData).Error; err != nil {
 tx.Commit()  // A 被儲存，B 已取消
 ```
 
+## 對照 TypeScript
+
+| 概念 | TypeScript（Prisma / knex） | Go（GORM） |
+|------|-----------|-----|
+| 宣告索引 | Prisma schema：`@@index([authorId])`、`@unique` | struct tag：`gorm:"index"`、`gorm:"uniqueIndex"` |
+| 避免 N+1 | `findMany({ include: { author: true } })` | `db.Preload("Author").Find(&posts)` |
+| 只取部分欄位 | `select: { id: true, title: true }`（回傳型別**自動縮窄**） | `Select("id, title").Scan(&titles)`（要**自己定義** struct） |
+| 原始 SQL 查詢 | `` prisma.$queryRaw`... WHERE c = ${c}` ``；knex `knex.raw("... ?", [c])` | `db.Raw("... WHERE c = ?", c).Scan(&rows)` |
+| 原始 SQL 執行 | `` prisma.$executeRaw`...` ``；knex `knex.raw(...)` | `db.Exec("UPDATE ... ?", v)` |
+| 交易 | `prisma.$transaction(async (tx) => { ... })` | `db.Transaction(func(tx *gorm.DB) error { ... })` |
+| SavePoint | Prisma 沒有專用 API；knex 的巢狀 `trx.transaction()` 會用 savepoint | `tx.SavePoint("sp")` / `tx.RollbackTo("sp")` |
+| 版本化 Migration | `prisma migrate dev`（只產生 up）；knex `migrate:latest` / `migrate:rollback`（up/down） | `golang-migrate`（`.up.sql` / `.down.sql`） |
+| 不留紀錄的同步 | `prisma db push`（原型開發用） | `db.AutoMigrate(...)`（開發用） |
+| 可重用條件 | 共用的 `where` 物件、Prisma Client extensions；knex `.modify(fn)` | `db.Scopes(published, recentFirst)` |
+| 大量資料分批 | 自己用 `cursor` + `take` 迴圈；knex `.stream()` | `db.FindInBatches(&batch, 100, fn)` |
+| 錯誤 | 查詢失敗會 **reject**（`try/catch`） | 鏈式呼叫**不會 panic**，要檢查 `.Error` |
+
+```ts
+// TS（Prisma）
+// 1. 避免 N+1：include 會自動用 IN (...) 批次查關聯
+const posts = await prisma.post.findMany({ include: { author: true }, take: 10 });
+
+// 2. 原始 SQL：tagged template 會自動參數化，${country} 不會被拼進字串
+const stats = await prisma.$queryRaw<{ country: string; count: bigint }[]>`
+  SELECT country, COUNT(*) AS count FROM authors WHERE country = ${country} GROUP BY country`;
+
+// 3. 交易：callback 裡要用 tx，不要用外面的 prisma
+await prisma.$transaction(async (tx) => {
+  await tx.post.create({ data: { title: "A", authorId: 1 } });
+  await tx.post.create({ data: { title: "B", authorId: 2 } }); // 丟出例外 → 整筆 rollback
+});
+```
+
+```go
+// Go（GORM）
+// 1. 避免 N+1：Preload 會用 IN (...) 批次查關聯
+var posts []Post
+db.Preload("Author").Limit(10).Find(&posts)
+
+// 2. 原始 SQL：用 ? 佔位符，結果掃進自己定義的 struct
+type CountryStats struct {
+	Country string
+	Count   int
+}
+var stats []CountryStats
+db.Raw("SELECT country, COUNT(*) AS count FROM authors WHERE country = ? GROUP BY country", country).
+	Scan(&stats)
+
+// 3. 交易：closure 裡要用 tx，不要用外面的 db
+err := db.Transaction(func(tx *gorm.DB) error {
+	if err := tx.Create(&Post{Title: "A", AuthorID: 1}).Error; err != nil {
+		return err // 回傳 error → 整筆 rollback
+	}
+	return tx.Create(&Post{Title: "B", AuthorID: 2}).Error
+})
+```
+
+**心智轉換**：
+
+- **GORM 不會丟例外**。Prisma 查詢失敗會 reject，`await` 沒包 `try/catch` 也至少會冒泡出來；GORM 的 `db.Where(...).Find(...)` 失敗時只是把錯誤放在回傳值的 `.Error` 裡，**不檢查就默默吞掉**。正式程式碼每個查詢都要 `if err := ...Error; err != nil`。
+- **`select` 不會幫你推導型別**。Prisma 的 `select: { id: true }` 會讓回傳型別自動變成 `{ id: number }[]`；Go 沒有這種型別推導，只取部分欄位時要自己宣告一個小 struct 再 `Scan` 進去。
+- **參數化的寫法不同，但原則一樣**。Prisma 靠 tagged template 自動參數化（`$queryRawUnsafe` 才會拼字串）；GORM / knex 則是明確的 `?` 佔位符。兩邊用字串串接 SQL 都一樣會被 SQL Injection。
+- **N+1 在兩邊一樣會發生**。在 `for...of` 裡 `await prisma.author.findUnique()` 和在 `for range` 裡 `db.First()` 是同一個錯誤；解法也對應：`include` ↔ `Preload`。
+
 ## 常見問題 FAQ
 
 ### Q: 加了索引為什麼查詢還是很慢？
@@ -340,4 +406,4 @@ db.Joins("Author").Where("Author.country = ?", "Taiwan").Find(&posts)
 
 ## 下一課預告
 
-**第二十三課：WebSocket 即時通訊** —— 學習如何用 `gorilla/websocket` 實作聊天室，讓瀏覽器和伺服器保持長連線，實現即時推播。
+**第二十九課：Clean Architecture 進階 + 依賴注入** —— 把 Gin + GORM + zap + JWT 整合進完整的 Clean Architecture：層與層只透過介面溝通、Domain 錯誤轉成 HTTP 狀態碼、Model 與 Entity 分開。

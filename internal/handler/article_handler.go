@@ -13,6 +13,7 @@ import (
 )
 
 // ArticleHandler 處理文章相關的 HTTP 請求
+// TS: @Controller("articles") class ArticleController { constructor(private svc: ArticleService) {} }。差別：沒有裝飾器，依賴放在 struct 欄位，由 NewArticleHandler 手動注入。
 type ArticleHandler struct {
 	articleUsecase usecase.ArticleUsecase
 }
@@ -37,13 +38,16 @@ func NewArticleHandler(articleUsecase usecase.ArticleUsecase) *ArticleHandler {
 func (h *ArticleHandler) Create(c *gin.Context) {
 	var req domain.CreateArticleRequest
 
+	// TS: const parsed = CreateArticleSchema.safeParse(req.body); if (!parsed.success) return res.status(400).json(...)。差別：驗證規則寫在 struct tag（binding:"required"），解析＋驗證一次完成。
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "請求參數驗證失敗："+err.Error())
 		return
 	}
 
+	// TS: const userId = req.user.id（Passport 掛上去的）。差別：Gin 的 c.Get/GetUint 是 map[string]any，key 打錯不會有編譯錯誤，只會拿到零值 0。
 	userID := c.GetUint("user_id")
 
+	// TS: const article = await this.svc.create(userId, dto)（失敗會 throw）。差別：Go 沒有 await 也沒有 throw，錯誤是第二個回傳值，要立刻 if err != nil。
 	article, err := h.articleUsecase.Create(userID, req)
 	if err != nil {
 		handleError(c, err)
@@ -63,6 +67,7 @@ func (h *ArticleHandler) Create(c *gin.Context) {
 // @Failure     404 {object} response.Response
 // @Router      /articles/{id} [get]
 func (h *ArticleHandler) GetByID(c *gin.Context) {
+	// TS: const id = Number(req.params.id); if (Number.isNaN(id)) ...（或 NestJS 的 ParseIntPipe）。差別：strconv.ParseUint 直接回傳 err，不會悄悄變成 NaN。
 	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
 		response.BadRequest(c, "無效的文章 ID")
@@ -92,6 +97,7 @@ func (h *ArticleHandler) GetByID(c *gin.Context) {
 func (h *ArticleHandler) GetAll(c *gin.Context) {
 	var query domain.ArticleQuery
 
+	// TS: z.object({ page: z.coerce.number().min(1).optional(), ... }).parse(req.query)。差別：form tag 對應 query 名稱，型別轉換（字串→int）由 binding 自動處理。
 	if err := c.ShouldBindQuery(&query); err != nil {
 		response.BadRequest(c, "查詢參數驗證失敗："+err.Error())
 		return

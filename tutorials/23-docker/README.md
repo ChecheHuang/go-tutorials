@@ -2,6 +2,8 @@
 
 > **一句話總結**：Docker 把你的程式和所有依賴打包成一個「容器」，做到「在我電腦上可以跑，在任何電腦上都可以跑」。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -57,11 +59,6 @@ FROM golang:1.23-alpine AS builder
 # Alpine 是超輕量的 Linux 發行版（~5MB）
 # AS builder 是給這個階段取名字
 
-RUN apk add --no-cache gcc musl-dev
-# apk 是 Alpine 的套件管理器
-# gcc 和 musl-dev 是 C 編譯器（SQLite 需要 CGO）
-# --no-cache 不保留下載快取，減小映像大小
-
 WORKDIR /app
 # 設定工作目錄，後續命令都在這個目錄下執行
 
@@ -75,18 +72,21 @@ RUN go mod download
 COPY . .
 # 複製所有原始碼
 
-RUN CGO_ENABLED=1 go build -o /app/server ./cmd/server/
+RUN CGO_ENABLED=0 go build -o /app/server ./cmd/server/
 # 編譯 Go 程式
-# CGO_ENABLED=1：啟用 CGO（SQLite 需要）
+# CGO_ENABLED=0：不使用 CGO，產生不依賴 C 函式庫的靜態執行檔
+# 專案用的 glebarez/sqlite（底層 modernc.org/sqlite）是純 Go 實作，所以不需要 CGO
+# 如果換成 mattn/go-sqlite3 這類包 C 函式庫的驅動，就得改成 CGO_ENABLED=1 並安裝 gcc、musl-dev
 
 # === 階段 2：執行（Runtime Stage）===
 FROM alpine:3.19
 # 使用乾淨的 Alpine 作為最終映像
 # 不需要 Go 編譯器了，只需要執行環境
 
-RUN apk add --no-cache ca-certificates sqlite-libs
+RUN apk add --no-cache ca-certificates
+# apk 是 Alpine 的套件管理器，--no-cache 不保留下載快取，減小映像大小
 # ca-certificates：HTTPS 需要的 CA 憑證
-# sqlite-libs：SQLite 的共享函式庫
+# 純 Go 的 SQLite 編進執行檔裡了，不用再裝 sqlite-libs
 
 WORKDIR /app
 
@@ -232,6 +232,61 @@ docker-compose down
 ## 在專案中的對應
 
 部落格專案根目錄的 `Dockerfile` 和 `docker-compose.yml` 就是用這一課學到的技術寫成的。
+
+## 對照 TypeScript
+
+| 概念 | Node / TypeScript | Go |
+|------|-----------|-----|
+| 建置產物 | `tsc` 輸出的 `dist/*.js`，**執行時還需要** Node runtime + `node_modules` | 一個編譯好的**原生執行檔**，執行時不需要 Go |
+| 依賴快取層 | 先 `COPY package*.json` → `RUN npm ci` | 先 `COPY go.mod go.sum` → `RUN go mod download` |
+| 最終映像基底 | `node:22-alpine` / `node:22-slim`（必須有 node） | `alpine`；純 Go（`CGO_ENABLED=0`）時甚至可以用 `gcr.io/distroless/static` 或 `scratch` |
+| 最終映像要帶什麼 | `dist/` + 正式依賴的 `node_modules`（`npm ci --omit=dev`） | 只有執行檔（加上需要的設定檔、CA 憑證） |
+| 典型大小 | 常見一兩百 MB 起跳（視依賴而定） | 十幾 MB 甚至更小 |
+| 啟動指令 | `CMD ["node", "dist/server.js"]` | `CMD ["./server"]` |
+| 跨平台 | JS 本身跨平台，但原生模組（如 `bcrypt`、`sharp`）要在目標平台安裝 | 用 `GOOS` / `GOARCH` 交叉編譯（例如 `GOOS=linux GOARCH=arm64`） |
+
+```dockerfile
+# Node + TypeScript：多階段，但最終映像仍要有 node 與 node_modules
+FROM node:22-alpine AS builder
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY . .
+RUN npm run build                      # tsc → dist/
+
+FROM node:22-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+COPY package*.json ./
+RUN npm ci --omit=dev                  # 正式依賴還是要裝進來
+COPY --from=builder /app/dist ./dist
+EXPOSE 8080
+CMD ["node", "dist/server.js"]
+```
+
+```dockerfile
+# Go：多階段，最終映像只放一個執行檔
+FROM golang:1.23-alpine AS builder
+WORKDIR /app
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -o /server ./cmd/server/   # 純 Go 依賴時可做成完全靜態
+
+FROM gcr.io/distroless/static-debian12
+COPY --from=builder /server /server
+EXPOSE 8080
+CMD ["/server"]
+```
+
+> 本專案的 `Dockerfile` 用 `CGO_ENABLED=0` 搭配 `alpine`（見上方逐行解析）。因為所有依賴（包括 SQLite 驅動）都是純 Go，也可以像上面這樣直接換成 distroless，映像會更小。
+
+**心智轉換**：
+
+- **Go 的多階段建置「丟掉的東西」多得多**。Node 的多階段只能丟掉 TypeScript 編譯器和 devDependencies，runtime 與 `node_modules` 還是得帶著；Go 連語言本身都不用帶，最終映像只剩一個執行檔。
+- **`go mod download` ≈ `npm ci`，但沒有「正式依賴另裝一次」這一步**。Go 的依賴在編譯時就已經被編進執行檔，所以 runtime 階段不需要任何套件管理器。
+- **小心 CGO**。只要用到 C 函式庫（`CGO_ENABLED=1`），執行檔就會動態連結 libc，最終映像就不能用 `scratch`，而且 builder 和 runtime 的 libc 要相容（alpine 的 musl 對 alpine）。這就像 Node 的原生模組要在相同平台編譯。
+- **不需要 `NODE_ENV=production` 這類旗標決定行為**。Go 執行檔沒有「開發 / 正式」兩種 runtime 模式，行為差異都靠你自己的設定（第 20 課的環境變數）控制。
 
 ## 常見問題 FAQ
 

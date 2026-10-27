@@ -53,6 +53,7 @@ import (
 
 func main() {
 	// === 1. 載入設定 ===
+	// TS: import "dotenv/config"; const cfg = loadConfig()（常搭 zod 驗證 process.env）。差別：Viper 讀 config.yaml + 環境變數，直接填進強型別 struct，不用自己 parse 字串。
 	cfg := config.Load()
 
 	// === 2. 初始化結構化日誌 ===
@@ -60,6 +61,7 @@ func main() {
 	slog.Info("設定載入完成", "port", cfg.Server.Port, "log_level", cfg.Log.Level)
 
 	// === 3. 初始化資料庫 ===
+	// TS: const prisma = new PrismaClient(); await prisma.$connect()。差別：Go 沒有 throw，連線失敗是回傳值 err，要自己 if 檢查。
 	db, err := gorm.Open(sqlite.Open(cfg.Database.DSN), &gorm.Config{})
 	if err != nil {
 		slog.Error("資料庫連線失敗", "error", err)
@@ -67,6 +69,7 @@ func main() {
 	}
 	slog.Info("資料庫連線成功", "dsn", cfg.Database.DSN)
 
+	// TS: 類似 `prisma migrate deploy` / TypeORM synchronize: true。差別：AutoMigrate 由 struct 推出 schema，在程式啟動時執行，不是獨立的 CLI 步驟。
 	if err := db.AutoMigrate(&domain.User{}, &domain.Article{}, &domain.Comment{}); err != nil {
 		slog.Error("資料庫遷移失敗", "error", err)
 		os.Exit(1)
@@ -94,6 +97,7 @@ func main() {
 	}
 
 	// === 5. 依賴注入：按照 Clean Architecture 由內而外初始化 ===
+	// TS: NestJS 用 @Injectable() + Module providers 讓容器自動組裝。差別：這裡沒有容器也沒有裝飾器，就是手動 new 好再一層層傳進建構函式。
 	userRepo := repository.NewUserRepository(db)
 	articleRepo := repository.NewArticleRepository(db)
 	cachedArticleRepo := repository.NewCachedArticleRepository(articleRepo, appCache)
@@ -123,6 +127,7 @@ func main() {
 	}
 
 	// 在 goroutine 中啟動伺服器
+	// TS: const server = app.listen(port)（listen 本來就不阻塞）。差別：Go 的 ListenAndServe 會一直阻塞，所以放進 goroutine，主流程才能往下等關閉訊號。
 	go func() {
 		slog.Info("伺服器啟動", "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -132,6 +137,7 @@ func main() {
 	}()
 
 	// 等待中斷訊號（Ctrl+C 或 kill）
+	// TS: process.on("SIGTERM", () => server.close(() => process.exit(0)))。差別：Go 用 channel 「等」訊號（<-quit 會停在這），再用帶 timeout 的 ctx 呼叫 Shutdown。
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	sig := <-quit

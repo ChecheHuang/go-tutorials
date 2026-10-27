@@ -2,6 +2,8 @@
 
 > **一句話總結**：中介層就是「夾在請求和 Handler 之間的程式碼」，讓你把每個請求都需要的邏輯（日誌、驗證、跨域）抽出來，不用每個 Handler 重複寫。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -236,6 +238,75 @@ authenticated := v1.Group("")
 authenticated.Use(middleware.JWTAuth(cfg))  // 只保護需要認證的路由
 ```
 
+## 對照 TypeScript
+
+| 概念 | TypeScript（Express / Koa） | Go（Gin） |
+|------|-----------|-----|
+| 中介層簽名 | Express：`(req, res, next) => {}`；Koa：`async (ctx, next) => {}` | `func(c *gin.Context)`（型別 `gin.HandlerFunc`） |
+| 往下一層 | `next()` / `await next()` | `c.Next()` |
+| 洋蔥模型 | **Koa** 的 `await next()` 是真正的洋蔥；Express 的 `next()` 遇到非同步 handler 不會等它跑完 | `c.Next()` 會等後面全部跑完才回來 |
+| 擋下請求 | 回應後**不呼叫** `next()` 即可 | 一定要 `c.Abort()`；**只是不呼叫 `c.Next()` 不會擋住** |
+| 全域 / 群組 | `app.use(mw)` / `router.use(mw)` | `r.Use(mw)` / `group.Use(mw)` |
+| 傳資料給 handler | `req.user = ...`（要擴充型別）或 `res.locals.user` | `c.Set("user", v)` / `c.Get("user")`（取出是 `any`，要型別斷言） |
+| 例外處理 | Express 錯誤中介層 `(err, req, res, next)`；Express 5 才自動接住 async 錯誤 | Recovery 中介層：`defer` + `recover()` 接 panic；一般錯誤仍走回傳值 |
+| CORS | `cors` 套件：`app.use(cors({ origin: "https://myapp.com" }))` | 手寫 Header 或 `gin-contrib/cors` |
+| 限流 | `express-rate-limit` | 自寫閉包，或 `golang.org/x/time/rate`、Redis |
+| 帶參數的中介層 | `const rateLimit = (max: number) => (req, res, next) => {...}` | `func RateLimiter(max int) gin.HandlerFunc { return func(c *gin.Context) {...} }` |
+
+```ts
+// TS（Koa：最接近 Gin 的洋蔥模型）
+app.use(async (ctx, next) => {
+  const start = Date.now();
+  await next();                                   // 等裡面全部跑完
+  console.log(`${ctx.method} ${ctx.path} → ${ctx.status} (${Date.now() - start}ms)`);
+});
+
+// TS（Express：驗證失敗就不呼叫 next）
+function auth(req: Request, res: Response, next: NextFunction) {
+  const key = req.header("X-API-Key");
+  if (key !== "my-secret-key") {
+    res.status(401).json({ error: "無效的 API Key" });
+    return;                                       // 不呼叫 next()，後面就不會執行
+  }
+  res.locals.user = "authenticated-user";
+  next();
+}
+app.use("/api", auth);
+```
+
+```go
+// Go（Gin）
+func LoggerMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		c.Next() // 等裡面全部跑完
+		log.Printf("%s %s → %d (%v)", c.Request.Method, c.Request.URL.Path, c.Writer.Status(), time.Since(start))
+	}
+}
+
+func AuthMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.GetHeader("X-API-Key") != "my-secret-key" {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "無效的 API Key"})
+			return // 一定要 Abort；只 return 而不 Abort，Gin 會繼續執行下一個 handler
+		}
+		c.Set("user", "authenticated-user")
+		c.Next()
+	}
+}
+
+r.Use(LoggerMiddleware())
+api := r.Group("/api")
+api.Use(AuthMiddleware())
+```
+
+**心智轉換**：
+
+- **「不呼叫 next」在 Gin 不等於擋下**。Express / Koa 不呼叫 `next()` 鏈就停了；Gin 的中介層函式 return 後，**只要沒有 `c.Abort()`，Gin 就會自動執行下一個 handler**。擋人一定要 `c.Abort()`（或 `AbortWithStatusJSON`）。
+- **Gin 的 `c.Next()` 像 Koa 的 `await next()`**。Express 的 `next()` 碰到 async handler 會立刻回來，所以 Express 計時通常要掛 `res.on("finish")`；Gin 的 `c.Next()` 是同步呼叫，回來時後面的 handler 一定已經跑完。
+- **`c.Get` 取出的是 `any`**。TS 擴充 `Request` 型別後 `req.user` 就有型別；Gin 的 `c.Get("user")` 回傳 `(any, bool)`，要自己 `v.(string)` 斷言，或用 `c.GetString` / `c.GetUint` 這類幫手。
+- **中介層裡的共享狀態要注意併發**。Node 單執行緒，閉包裡的 `count++` 不會有競爭；Gin 每個請求跑在自己的 goroutine，本課 `RateLimiter` 的 `requestCount++` 只是示範，真實專案要用 `sync.Mutex`、`atomic` 或 Redis。
+
 ## 常見問題 FAQ
 
 ### Q: 為什麼 Recovery 要放最外層？
@@ -274,4 +345,4 @@ gin.New()      // 完全空的，你自己加中介層（更靈活）
 
 ## 下一課預告
 
-**第十六課：JWT 認證（JWT Authentication）** —— 學習如何用 JWT Token 做更完整的身份驗證，包括 bcrypt 密碼雜湊、Token 產生、Token 驗證，以及完整的登入流程。
+**第十八課：JWT 認證（JWT Authentication）** —— 學習如何用 JWT Token 做更完整的身份驗證，包括 bcrypt 密碼雜湊、Token 產生、Token 驗證，以及完整的登入流程。

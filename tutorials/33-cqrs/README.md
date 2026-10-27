@@ -2,6 +2,8 @@
 
 > **一句話總結**：CQRS 就像餐廳的點菜單和出餐檢視板 — 廚房看的和客人看的是不同格式，各自最佳化。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -433,6 +435,81 @@ type OrderReadRepository interface {
                                │               │
                                └───────────────┘
 ```
+
+---
+
+## 對照 TypeScript
+
+| 概念 | TypeScript（`@nestjs/cqrs`） | Go（本章） |
+|------|-----------|-----|
+| 送出命令 | `commandBus.execute(new PublishArticleCommand(id))` | `cmdService.PublishArticle(id)`（直接呼叫方法） |
+| 命令處理器 | `@CommandHandler(PublishArticleCommand)` class 實作 `execute()` | `CommandService` 上的一個方法 |
+| 查詢 | `queryBus.execute(new GetPublishedQuery())` + `@QueryHandler` | `queryService.GetPublishedArticles()` |
+| 聚合根 | `extends AggregateRoot`，`this.apply(event)` 會依命名慣例呼叫 `onXxxEvent()` | 一般 struct，`applyEvent` 用 `switch evt.Type` 明確分派 |
+| 發布事件 | `publisher.mergeObjectContext(agg)` → `agg.commit()` 丟到 `EventBus` | `TakePendingEvents()` → `eventStore.Append()` → `readModel.Apply()` |
+| 投影 | `@EventsHandler(ArticlePublishedEvent)` 實作 `handle()` | `ArticleReadModel.Apply(evt)` |
+| 事件資料型別 | discriminated union：`switch (e.type)` 會**自動收窄** `e.data` | `Data any` + `evt.Data.(ArticleCreatedData)` **執行期**斷言 |
+| 事件儲存 | 框架不提供，常搭配 EventStoreDB / 自建表 | 自己寫 `EventStore`（本課用 map + `sync.RWMutex`） |
+| 樂觀鎖 | 自己在 repository 檢查 version | `Append(id, events, expectedVersion)` |
+
+```ts
+// TS（@nestjs/cqrs）：靠 Bus + 裝飾器在執行期分派
+export class PublishArticleCommand {
+  constructor(public readonly id: string) {}
+}
+
+@CommandHandler(PublishArticleCommand)
+export class PublishArticleHandler implements ICommandHandler<PublishArticleCommand> {
+  constructor(private readonly repo: ArticleEventRepository, private readonly publisher: EventPublisher) {}
+
+  async execute({ id }: PublishArticleCommand) {
+    const article = this.publisher.mergeObjectContext(await this.repo.load(id)); // 重播事件
+    article.publish();             // 內部 this.apply(new ArticlePublishedEvent(id))
+    await this.repo.save(article); // 檢查 version 後追加事件
+    article.commit();              // 事件丟到 EventBus → 觸發 @EventsHandler 投影
+  }
+}
+
+@EventsHandler(ArticlePublishedEvent)
+export class ArticleViewProjection implements IEventHandler<ArticlePublishedEvent> {
+  handle(event: ArticlePublishedEvent) { /* 更新 read model */ }
+}
+
+// Controller
+await this.commandBus.execute(new PublishArticleCommand("art-1"));
+```
+
+```go
+// Go：沒有 Bus，命令就是方法呼叫；分派用 switch
+func (s *CommandService) PublishArticle(id string) error {
+	events := s.eventStore.GetEvents(id)
+	article := &Article{}
+	for _, evt := range events {
+		article.applyEvent(evt) // 重播事件
+	}
+	if err := article.Publish(); err != nil { // 業務規則
+		return err
+	}
+	newEvents := article.TakePendingEvents()
+	if err := s.eventStore.Append(id, newEvents, events[len(events)-1].Version); err != nil {
+		return err // 版本衝突（樂觀鎖）
+	}
+	for _, evt := range newEvents {
+		s.readModel.Apply(evt) // 同步投影
+	}
+	return nil
+}
+
+// 呼叫端
+if err := cmdService.PublishArticle("art-1"); err != nil { ... }
+```
+
+**心智轉換**：
+
+- **沒有 CommandBus，也不需要**。`@nestjs/cqrs` 用 Bus 依「命令類別」在執行期找處理器，註冊漏了要到執行才知道；Go 習慣直接呼叫 `CommandService` 的方法，呼叫錯了編譯就不過。想要 Bus 的解耦效果，可以自己定義 `type CommandHandler interface{ Handle(ctx, cmd) error }`，但多數 Go 專案不這樣做。
+- **事件型別：TS 在這裡反而比較方便**。TS 的 discriminated union 在 `switch (e.type)` 裡會自動收窄 `e.data`；Go 本課用 `Data any` + 型別斷言，型別錯了是**執行期 panic**。Go 若要編譯期安全，常見做法是讓每種事件是自己的 struct、實作同一個 `Event` interface，再用 type switch。
+- **沒有命名慣例魔法**。Nest 的 `AggregateRoot.apply()` 會自動找 `onArticlePublishedEvent()` 方法；Go 的 `applyEvent` 用 `switch` 明寫每一種事件，好追蹤但要自己維護。
+- **鎖還是要加，版本也還是要檢查**。Node 單執行緒，記憶體裡的 event store 不會被同時寫；Go 的多個 goroutine 會，所以本課的 `EventStore`、`ReadModel` 都有 `sync.RWMutex`。但兩邊在多台機器、或 `await` 之間被插隊時，**一樣需要** `expectedVersion` 樂觀鎖。
 
 ---
 

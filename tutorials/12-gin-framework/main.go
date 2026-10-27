@@ -57,6 +57,8 @@ type User struct {
 
 // CreateUserRequest 定義「建立使用者」時客戶端必須送來的資料
 // 這是一個「請求結構體」— 專門用來接收客戶端送來的 JSON
+// TS: const CreateUser = z.object({ name: z.string().min(1), age: z.number().int().gt(0) })
+// 差別：zod 是另外一份 schema 物件；Go 把驗證規則直接寫在 struct 欄位的 binding tag 上
 type CreateUserRequest struct {
 	Name string `json:"name" binding:"required"`      // binding:"required" 表示這個欄位是必填的
 	Age  int    `json:"age"  binding:"required,gt=0"` // binding:"gt=0" 表示年齡必須大於 0
@@ -86,6 +88,7 @@ var nextID = 3 // nextID 用來產生下一個使用者的 ID（模擬資料庫�
 // respondWithError 用統一的格式回傳錯誤 JSON
 // 參數：c 是 gin.Context、code 是 HTTP 狀態碼、message 是錯誤訊息
 func respondWithError(c *gin.Context, code int, message string) {
+	// TS: res.status(code).json({ error: message })。gin.H 就是 map[string]any，相當於隨手寫的物件字面值
 	c.JSON(code, gin.H{ // c.JSON() 回傳 JSON 格式的回應
 		"error": message, // gin.H 是 map[string]any 的簡寫，方便快速建立 JSON
 	})
@@ -111,6 +114,7 @@ func main() {
 	//   - Logger 中介層：自動記錄每個請求的日誌（方法、路徑、狀態碼、耗時）
 	//   - Recovery 中介層：如果 handler 發生 panic，會自動恢復並回傳 500 錯誤
 	// 如果不想要預設中介層，可以用 gin.New() 建立空白引擎
+	// TS: const app = express()。差別：gin.Default() 已內建 logger 與 panic recovery，Express 要自己 app.use(morgan()) 等
 	r := gin.Default() // r 是 Router 的縮寫，代表路由器
 
 	// =====================================================================
@@ -124,6 +128,7 @@ func main() {
 	//   DELETE → 刪除資料
 
 	// GET /ping — 健康檢查端點（用來確認伺服器是否正常運作）
+	// TS: app.get("/ping", (req, res) => res.json({ message: "pong" }))。Gin 把 req / res / next 合成一個 c
 	r.GET("/ping", func(c *gin.Context) { // c 是 *gin.Context，包含這次請求的所有資訊
 		c.JSON(http.StatusOK, gin.H{ // http.StatusOK 就是 200
 			"message": "pong", // 回傳一個簡單的 JSON：{"message": "pong"}
@@ -145,6 +150,7 @@ func main() {
 	//   authenticated := v1.Group("")     → 需要登入的路由
 	//   authenticated.Use(middleware.JWTAuth(cfg)) → 套用 JWT 認證中介層
 
+	// TS: const v1 = express.Router(); app.use("/api/v1", v1)。Gin 的 Group 不用另外掛載，建立時就決定好前綴
 	v1 := r.Group("/api/v1") // 建立 /api/v1 路由群組
 	{                        // 大括號只是為了視覺分組，Go 語法上不是必須的
 		// ----- 使用者相關路由 -----
@@ -205,6 +211,7 @@ func main() {
 	fmt.Println("  curl http://localhost:9090/api/v1/search?keyword=alice&page=1")                                                            // 搜尋
 	fmt.Println()                                                                                                                             // 印出空行
 
+	// TS: app.listen(9090)。差別：Node 的 listen 不會擋住後面的程式碼，r.Run 會阻塞在這行
 	r.Run(":9090") // 啟動伺服器，監聽 9090 埠口（預設是 :8080）
 	// 注意：Run() 會阻塞（blocking），程式會停在這裡直到你按 Ctrl+C
 }
@@ -231,6 +238,9 @@ func getUserByID(c *gin.Context) {
 	// c.Param("id") 取得路由參數 :id 的值（型別是 string）
 	idStr := c.Param("id") // 例如 /users/1 → idStr = "1"
 
+	// TS: const id = Number(req.params.id); if (Number.isNaN(id)) ...
+	//     差別：Number("abc") 默默變 NaN；strconv.Atoi 會回傳 error，逼你當場處理
+	//     另外 Express 常寫 return res.status(400).json(...) 一行搞定；Gin 寫完回應後一定要自己 return
 	// strconv.Atoi 把字串轉成整數（Atoi = ASCII to Integer）
 	id, err := strconv.Atoi(idStr) // "1" → 1，如果不是數字會回傳 error
 	if err != nil {                // 如果轉換失敗（例如 /users/abc）
@@ -259,6 +269,8 @@ func createUser(c *gin.Context) {
 	//   1. 從 Request Body 解析 JSON 到 req 結構體
 	//   2. 根據 binding 標籤驗證資料（例如 required、gt=0）
 	// 如果 JSON 格式錯誤或驗證不通過，會回傳 error
+	// TS: const parsed = CreateUser.safeParse(req.body); if (!parsed.success) return res.status(400)...
+	//     差別：Go 傳 &req 讓 Gin 直接填入你的變數，而不是回傳一個新物件
 	if err := c.ShouldBindJSON(&req); err != nil { // & 取得指標，讓函式能修改 req 的值
 		respondWithError(c, http.StatusBadRequest, "無效的請求: "+err.Error()) // 回傳 400 + 錯誤詳情
 		return                                                            // 提早返回
@@ -343,6 +355,7 @@ func searchUsers(c *gin.Context) {
 
 	// c.DefaultQuery("key", "default") 取得查詢參數，如果不存在就用預設值
 	page := c.DefaultQuery("page", "1") // 取得 page 參數，預設為 "1"
+	// TS: const page = req.query.page ?? "1"。差別：Express 的 req.query 值可能是 string | string[] | undefined，Gin 的 Query 一律是 string
 
 	// 簡單的搜尋邏輯：篩選名字包含關鍵字的使用者
 	var results []User           // 宣告結果切片

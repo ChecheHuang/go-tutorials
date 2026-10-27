@@ -24,7 +24,7 @@
 //   ✅ 有熔斷器：A 立即收到錯誤（快速失敗），繼續服務其他請求
 //
 // 使用 gobreaker 套件（Sony 開源）
-// 執行方式：go run ./tutorials/34-circuit-breaker
+// 執行方式：go run ./tutorials/39-circuit-breaker
 // ==========================================================================
 
 package main
@@ -68,6 +68,8 @@ func (s *ExternalService) Call(request string) (string, error) {
 
 // newCircuitBreaker 建立設定好的熔斷器
 func newCircuitBreaker(name string) *gobreaker.CircuitBreaker[string] {
+	// TS: new CircuitBreaker(asyncFn, { errorThresholdPercentage, volumeThreshold, resetTimeout, timeout })（opossum）。
+	//     差別：opossum 建立時就綁定「要保護的函式」；gobreaker 只建狀態機，每次 Execute 再傳函式進來。
 	settings := gobreaker.Settings{
 		Name: name, // 熔斷器名稱（用於日誌和監控）
 
@@ -75,8 +77,11 @@ func newCircuitBreaker(name string) *gobreaker.CircuitBreaker[string] {
 		MaxRequests: 3,                // Half-Open 時允許通過的最大請求數
 		Interval:    10 * time.Second, // 統計週期（這段時間內的失敗率）
 		Timeout:     5 * time.Second,  // Open → Half-Open 的等待時間
+		// TS: 這個 Timeout 對應 opossum 的 resetTimeout，不是 opossum 的 timeout（單次呼叫逾時）。
+		//     gobreaker 沒有單次呼叫逾時，要自己用 context.WithTimeout 包住下游呼叫。
 
 		// ReadyToTrip：決定什麼時候要從 Closed 轉到 Open
+		// TS: opossum 用設定值 volumeThreshold: 5 + errorThresholdPercentage: 60；Go 直接寫一個判斷函式，彈性更大
 		ReadyToTrip: func(counts gobreaker.Counts) bool {
 			// 條件：總請求 >= 5 且失敗率 >= 60%
 			totalRequests := counts.Requests
@@ -88,6 +93,7 @@ func newCircuitBreaker(name string) *gobreaker.CircuitBreaker[string] {
 		},
 
 		// OnStateChange：狀態改變時的 callback（用於日誌、監控）
+		// TS: breaker.on('open' | 'halfOpen' | 'close', ...)——Node 用 EventEmitter，Go 用一個 callback 欄位
 		OnStateChange: func(name string, from, to gobreaker.State) {
 			fmt.Printf("\n🔌 熔斷器 [%s] 狀態變更: %s → %s\n", name, from, to)
 			switch to {
@@ -101,7 +107,7 @@ func newCircuitBreaker(name string) *gobreaker.CircuitBreaker[string] {
 		},
 	}
 
-	return gobreaker.NewCircuitBreaker[string](settings)
+	return gobreaker.NewCircuitBreaker[string](settings) // TS: 型別參數像 CircuitBreaker<string>，決定 Execute 回傳值的型別
 }
 
 // ==========================================================================
@@ -117,12 +123,15 @@ type ServiceClient struct {
 // Call 透過熔斷器呼叫服務
 func (c *ServiceClient) Call(request string) (string, error) {
 	// gobreaker 的核心用法：把實際呼叫包在 Execute 裡
+	// TS: const result = await breaker.fire(request)。Go 是同步呼叫，失敗用回傳的 error 表示，不是 Promise reject
 	result, err := c.breaker.Execute(func() (string, error) {
 		return c.service.Call(request) // 實際的服務呼叫
 	})
 
 	if err != nil {
 		// 判斷是熔斷器拒絕（ErrOpenState）還是服務本身的錯誤
+		// TS: opossum 拒絕時會丟 code 為 'EOPENBREAKER' 的錯誤，或直接走 breaker.fallback(...)；
+		//     Go 沒有內建 fallback，在這裡用 errors.Is 判斷後自己決定要回什麼
 		if errors.Is(err, gobreaker.ErrOpenState) {
 			return "", fmt.Errorf("熔斷器開啟，服務暫時不可用: %w", err)
 		}
@@ -243,7 +252,7 @@ func demonstrateRecovery() {
 
 func main() {
 	fmt.Println("==========================================")
-	fmt.Println(" 第三十四課：Circuit Breaker（熔斷器）")
+	fmt.Println(" 第三十九課：Circuit Breaker（熔斷器）")
 	fmt.Println("==========================================")
 	fmt.Println()
 

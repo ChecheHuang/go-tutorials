@@ -29,7 +29,7 @@
 //   3. Hub 模式（廣播給所有連線的客戶端）
 //   4. 完整的聊天室伺服器
 //
-// 執行方式：go run ./tutorials/23-websocket
+// 執行方式：go run ./tutorials/27-websocket
 // 然後用瀏覽器開啟：http://localhost:8080
 // （瀏覽器有內建 WebSocket 支援，可以直接用！）
 // ==========================================================================
@@ -71,6 +71,9 @@ import (
 // ==========================================================================
 
 // Message 聊天訊息格式（傳輸用的結構）
+// TS: interface Message { type: string; username: string; content: string; timestamp: Date; room_id: string }。
+//
+//	差別：TS 的 JSON.parse 不檢查形狀；Go 的 json.Unmarshal 會依 struct tag 對欄位、型別不對就回 error。
 type Message struct {
 	Type      string    `json:"type"`      // 訊息類型：chat、join、leave、error
 	Username  string    `json:"username"`  // 發送者名稱
@@ -97,6 +100,8 @@ type Client struct {
 // 這個函式會一直阻塞，持續讀取客戶端發來的訊息
 // 當連線斷開時，會清理資源並通知 Hub
 func (c *Client) readPump() { // 從 WebSocket 讀取訊息
+	// TS: ws.on("message", (data) => {...}); ws.on("close", ...)。
+	//     差別：Node 用事件回呼；Go 在這個 goroutine 裡寫「阻塞的 for 迴圈」，斷線時迴圈結束、defer 做清理。
 	defer func() { // 函式結束時執行清理
 		c.hub.unregister <- c // 通知 Hub：這個客戶端斷線了
 		c.conn.Close()        // 關閉 WebSocket 連線
@@ -107,7 +112,8 @@ func (c *Client) readPump() { // 從 WebSocket 讀取訊息
 
 	// 設定 Pong Handler（用於心跳機制，確認連線還活著）
 	c.conn.SetReadDeadline(time.Now().Add(60 * time.Second)) // 60 秒沒收到訊息則斷線
-	c.conn.SetPongHandler(func(string) error {               // 收到 Pong 時更新 deadline
+	// TS: ws.on("pong", () => { isAlive = true }) 再搭配 setInterval 檢查。Go 改用「讀取期限」：沒收到 Pong 就讀取逾時斷線
+	c.conn.SetPongHandler(func(string) error { // 收到 Pong 時更新 deadline
 		c.conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 		return nil
 	})
@@ -147,6 +153,8 @@ func (c *Client) readPump() { // 從 WebSocket 讀取訊息
 // 從 send channel 取訊息，寫入 WebSocket 連線
 // 同時負責發送 Ping（心跳），確認連線還活著
 func (c *Client) writePump() { // 把訊息寫入 WebSocket
+	// TS: 直接在任何地方 ws.send(data) 就好（event loop 單執行緒不會撞）。
+	//     差別：Go 的 goroutine 會真的同時跑，一條連線只能有一個寫入者，所以集中在 writePump 寫
 	ticker := time.NewTicker(30 * time.Second) // 每 30 秒發一次 Ping（心跳）
 	defer func() {                             // 函式結束時清理
 		ticker.Stop()  // 停止心跳計時器
@@ -208,6 +216,9 @@ func (c *Client) writePump() { // 把訊息寫入 WebSocket
 //   所有狀態（clients map）只在 Hub 的 goroutine 中修改，不需要 Mutex
 
 // Hub 管理所有 WebSocket 連線的廣播中心
+// TS: ws 套件內建 wss.clients（一個 Set），socket.io 還有 io.emit() / rooms。
+//
+//	差別：gorilla/websocket 不幫你管連線清單，Hub 要自己寫。
 type Hub struct {
 	clients    map[*Client]bool // 所有連線中的客戶端（用 map 方便 O(1) 刪除）
 	broadcast  chan []byte      // 廣播 channel：收到訊息後發給所有人
@@ -273,6 +284,8 @@ func (h *Hub) run() { // 啟動 Hub
 
 // broadcastToAll 把訊息發給所有連線的客戶端
 func (h *Hub) broadcastToAll(message []byte) { // 廣播給所有人
+	// TS: for (const c of wss.clients) if (c.readyState === WebSocket.OPEN) c.send(message)。
+	//     差別：ws.send 不會擋住，慢客戶端的資料默默堆在記憶體；這裡用 select/default 明確設上限
 	for client := range h.clients { // 遍歷所有客戶端
 		select {
 		case client.send <- message: // 把訊息放入客戶端的發送 channel
@@ -299,6 +312,7 @@ func (h *Hub) ClientCount() int { // 取得連線數
 // ==========================================================================
 
 // upgrader 把 HTTP 連線升級成 WebSocket 連線
+// TS: new WebSocketServer({ server: httpServer })，Upgrade 由套件在背後處理；CheckOrigin 約等於 verifyClient。
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024, // 讀取緩衝區大小（1KB）
 	WriteBufferSize: 1024, // 寫入緩衝區大小（1KB）
@@ -348,6 +362,7 @@ func wsHandler(hub *Hub, w http.ResponseWriter, r *http.Request) { // WebSocket 
 
 	// 啟動兩個 goroutine：一個讀、一個寫
 	// 這是標準的 WebSocket 並發模式：讀寫分離
+	// TS: Node 不用開任何東西，一條 event loop 服務所有連線。Go 是「一條連線兩個 goroutine」，每個只占幾 KB
 	go client.writePump() // 啟動寫入 goroutine（負責把訊息寫給客戶端）
 	go client.readPump()  // 啟動讀取 goroutine（負責從客戶端讀取訊息）
 	// ↑ 這裡用 go，所以 wsHandler 立刻返回
@@ -410,7 +425,7 @@ const chatHTML = `<!DOCTYPE html>
 <body>
     <div class="header">
         <h1>🚀 Go WebSocket 聊天室</h1>
-        <p>第二十三課示範 — 即時雙向通訊</p>
+        <p>第二十七課示範 — 即時雙向通訊</p>
     </div>
     <div class="chat-container">
         <div class="status-bar">

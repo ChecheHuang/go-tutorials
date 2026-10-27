@@ -2,6 +2,8 @@
 
 > **一句話總結**：變數就是「有名字的盒子」，型別就是「盒子裡能放什麼」。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -181,6 +183,45 @@ type CreateArticleRequest struct {
 }
 // → string 型別搭配 struct tag（第 13 課會詳細教）
 ```
+
+## 對照 TypeScript
+
+| 概念 | TypeScript | Go |
+|------|-----------|-----|
+| 宣告可變變數 | `let age = 25` | `age := 25` / `var age = 25` |
+| 宣告常數 | `const appName = "Blog"` | `const appName = "Blog"` |
+| 明寫型別 | `let age: number = 25` | `var age int = 25`（型別寫在名字**後面**） |
+| 數字型別 | 只有 `number`（全是 64 位元浮點數） | `int`、`int8`…`int64`、`uint`、`float64`… |
+| 字串 / 布林 | `string` / `boolean` | `string` / `bool` |
+| 沒給值的變數 | `undefined` | **零值**：`0`、`""`、`false` |
+| 型別轉換 | `Number("42")`、`String(42)`、常常自動轉 | `float64(x)`、`strconv.Itoa(x)`，**絕不自動轉** |
+| 印出 | `console.log(...)` | `fmt.Println(...)` |
+| 模板字串 | `` `我叫 ${name}` `` | `fmt.Sprintf("我叫 %s", name)` |
+| 查型別 | `typeof x` | `fmt.Printf("%T", x)` |
+
+```ts
+// TS：let / const，number 一種打天下，沒給值是 undefined
+let age: number = 25;
+const appName = "Blog API";
+let count: number;            // undefined（strict 模式下用之前會報錯）
+const total = age + 0.5;      // number + number，沒問題
+console.log(`我叫 ${appName}，${age} 歲`);
+```
+
+```go
+// Go：型別寫在後面，整數和小數是不同型別，沒給值是零值
+var age int = 25
+const appName = "Blog API"
+var count int                       // 0，可以直接用
+total := float64(age) + 0.5         // int 和 float64 不能直接相加，要明確轉換
+fmt.Printf("我叫 %s，%d 歲\n", appName, age)
+```
+
+**心智轉換**：
+
+- **`:=` 不是 `const`**。Go 的 `:=` 相當於 TS 的 `let`（可以再改值）；真的不能改才用 `const`。而且 Go 的 `const` 只能放編譯期就知道的值（數字、字串、布林），不能像 TS 一樣 `const user = { ... }`。
+- **TS 的 `number` 在 Go 裡分家了**。`25` 和 `25.5` 是不同型別，`int + float64` 會編譯失敗。剛開始一定會撞到，習慣就好。
+- **沒有 `undefined` / `null` 的困擾**。Go 的基本型別永遠有值（零值），`var s string` 一定是 `""`，不需要 `s ?? ""`。
 
 ## 常見問題
 

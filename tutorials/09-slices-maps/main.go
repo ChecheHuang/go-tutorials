@@ -62,6 +62,7 @@ func main() { // main 函式：程式的起點
 
 	// 陣列（Array）：長度固定，宣告時就決定大小
 	// [3]int 表示「剛好 3 個 int 的陣列」，不能多也不能少
+	// TS: 最接近的是 tuple 型別 [number, number, number]，但那只是編譯期檢查，執行時還是一般陣列；Go 的陣列是真的固定長度
 	var arr [3]int = [3]int{10, 20, 30} // 宣告並初始化一個長度為 3 的整數陣列
 	fmt.Println("陣列:", arr)             // 印出陣列：[10 20 30]
 	fmt.Printf("陣列型別: %T\n", arr)       // 印出型別：[3]int（長度是型別的一部分！）
@@ -69,7 +70,7 @@ func main() { // main 函式：程式的起點
 
 	// 切片（Slice）：長度可變，實際開發幾乎都用切片
 	// []int 表示「int 的切片」，注意方括號裡沒有數字
-	slice := []int{10, 20, 30}      // 宣告並初始化一個整數切片
+	slice := []int{10, 20, 30}      // 宣告並初始化一個整數切片（TS: const slice: number[] = [10, 20, 30]）
 	fmt.Println("切片:", slice)       // 印出切片：[10 20 30]
 	fmt.Printf("切片型別: %T\n", slice) // 印出型別：[]int（沒有長度，因為長度可變）
 
@@ -110,6 +111,7 @@ func main() { // main 函式：程式的起點
 	data := []int{10, 20, 30, 40, 50} // 建立原始切片
 	fmt.Println("原始 data:", data)     // 印出 [10 20 30 40 50]
 
+	// TS: data.slice(1, 4) 會「複製」出新陣列，改它不影響 data；Go 的 data[1:4] 不複製，兩者共用記憶體！
 	part := data[1:4]                      // 取出索引 1~3 的部分
 	fmt.Println("part = data[1:4]:", part) // 印出 [20 30 40]
 
@@ -121,6 +123,7 @@ func main() { // main 函式：程式的起點
 	// 因為 part 和 data 的底層陣列是同一個！
 
 	// 安全做法：用 copy() 建立獨立的副本
+	// TS: const safeCopy = [...data]。Go 也可以用 slices.Clone(data)（Go 1.21+）
 	safeCopy := make([]int, len(data))   // 用 make 建立一個新的切片
 	copy(safeCopy, data)                 // copy(目標, 來源)：複製資料到新切片
 	safeCopy[0] = 777                    // 修改副本的元素
@@ -159,6 +162,7 @@ func main() { // main 函式：程式的起點
 	fmt.Printf("  len=%d, cap=%d\n", len(numbers), cap(numbers)) // 長度 3，容量 3
 
 	// 新增一個元素
+	// TS: numbers.push(4) 就地修改、回傳的是新長度；Go 的 append 回傳「新的切片」，不接回來就等於沒加
 	numbers = append(numbers, 4)                                 // append 回傳新切片，一定要接回來！
 	fmt.Println("新增 4:", numbers)                                // [1 2 3 4]
 	fmt.Printf("  len=%d, cap=%d\n", len(numbers), cap(numbers)) // 容量可能翻倍成 6
@@ -169,7 +173,7 @@ func main() { // main 函式：程式的起點
 
 	// 合併兩個切片（用 ... 展開）
 	more := []int{8, 9}                // 另一個切片
-	numbers = append(numbers, more...) // ... 把切片展開成一個個元素
+	numbers = append(numbers, more...) // ... 把切片展開成一個個元素（TS: numbers.push(...more)）
 	fmt.Println("合併:", numbers)        // [1 2 3 4 5 6 7 8 9]
 	fmt.Println()                      // 空行分隔
 
@@ -268,6 +272,7 @@ func main() { // main 函式：程式的起點
 	nums := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10} // 建立 1 到 10 的切片
 
 	// Filter：篩選偶數
+	// TS: nums.filter(n => n % 2 === 0) / nums.map(n => n * 2)。Go 的切片沒有這些方法，要自己寫函式
 	evens := filter(nums, func(n int) bool { // 傳入匿名函式作為篩選條件
 		return n%2 == 0 // 如果能被 2 整除就是偶數
 	})
@@ -288,6 +293,7 @@ func main() { // main 函式：程式的起點
 	fmt.Println("--- 10. Map 基礎 ---") // 印出區段標題
 
 	// 建立 Map（字面值初始化）
+	// TS: const ages = new Map<string, number>([["Alice", 25], ...]) 或 Record<string, number>
 	ages := map[string]int{ // key 是 string，value 是 int
 		"Alice": 25, // "Alice" 對應 25
 		"Bob":   30, // "Bob" 對應 30
@@ -326,9 +332,11 @@ func main() { // main 函式：程式的起點
 
 	// 但寫入 nil map 會 panic！
 	// nilMap["key"] = 1  ← 這行會導致程式崩潰（panic）！
+	// TS: 類似 let m: Map<string, number> | undefined; m.set(...) 會 TypeError；但 Go 的 nil map「讀」是安全的
 	// 所以使用 map 之前一定要初始化！
 
 	// 檢查 key 是否存在（comma ok 模式）
+	// TS: ages.has("Bob") 再 ages.get("Bob")；TS 讀不到是 undefined，Go 讀不到是零值，所以要靠 exists 判斷
 	age, exists := ages["Bob"] // 回傳兩個值：值和是否存在
 	if exists {                // 如果 key 存在
 		fmt.Printf("Bob 的年齡: %d\n", age) // 印出年齡
@@ -372,7 +380,8 @@ func main() { // main 函式：程式的起點
 	}
 
 	// 直接遍歷（順序隨機）
-	fmt.Println("直接遍歷（順序可能每次不同）:")           // 提醒順序隨機
+	fmt.Println("直接遍歷（順序可能每次不同）:") // 提醒順序隨機
+	// TS: for (const [name, score] of map) 會照「插入順序」；Go 的 map 是刻意隨機，不能依賴順序
 	for name, score := range studentScores { // 遍歷 Map 的每一對 key-value
 		fmt.Printf("  %s: %d 分\n", name, score) // 印出學生姓名和分數
 	}
@@ -413,8 +422,9 @@ func main() { // main 函式：程式的起點
 	// 如果需要保留原始順序，先用 copy 建立副本
 	unsorted := []int{5, 3, 8, 1, 9, 2} // 未排序的整數切片
 	fmt.Println("排序前:", unsorted)       // 印出排序前的狀態
-	sort.Ints(unsorted)                 // sort.Ints：把 int 切片從小到大排序
-	fmt.Println("排序後:", unsorted)       // 印出排序後的狀態
+	// TS: unsorted.sort((a, b) => a - b)。小心 TS 不給比較函式時是「按字串」排（[10, 9].sort() → [10, 9]）
+	sort.Ints(unsorted)           // sort.Ints：把 int 切片從小到大排序
+	fmt.Println("排序後:", unsorted) // 印出排序後的狀態
 
 	names := []string{"Charlie", "Alice", "Bob"} // 未排序的字串切片
 	sort.Strings(names)                          // sort.Strings：按字母順序排序

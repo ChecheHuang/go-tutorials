@@ -49,6 +49,9 @@ import ( // 匯入需要的標準函式庫
 //
 // 任何型別只要有 Error() string 方法，就是一個 error！
 // 這就是介面的威力 —— 你可以自己定義各種錯誤型別。
+//
+// TS: 對應的是內建的 Error class（有 message、stack）。TS 可以 throw 任何東西（字串、數字都行），
+//     Go 的錯誤則一定是實作了 error 介面的值
 
 // ========================================
 // 2. 建立錯誤的三種方式
@@ -58,6 +61,7 @@ import ( // 匯入需要的標準函式庫
 // 用 errors.New() 建立一個「固定的」錯誤值
 // 命名慣例：以 Err 開頭（ErrNotFound, ErrUnauthorized, ErrInvalidInput...）
 // 用途：當你想讓呼叫方用 errors.Is() 來判斷「是不是這個特定的錯誤」
+// TS: 沒有慣用的對應寫法，常見做法是 class NotFoundError extends Error {} 或在錯誤上放 code: "NOT_FOUND"
 var ErrNotFound = errors.New("找不到資源")   // 哨兵錯誤：資源不存在
 var ErrInvalidID = errors.New("無效的 ID") // 哨兵錯誤：ID 不合法
 
@@ -65,6 +69,7 @@ var ErrInvalidID = errors.New("無效的 ID") // 哨兵錯誤：ID 不合法
 // 當錯誤訊息需要包含變數（例如 ID、名稱）時使用
 
 // findUser 根據 ID 查找使用者，示範不同的錯誤回傳方式
+// TS: function findUser(id: number): User { if (id <= 0) throw ... }。TS 簽名看不出會 throw，Go 的 error 寫在簽名上
 func findUser(id int) (*User, error) { // 回傳使用者指標和錯誤（Go 的標準模式）
 	if id <= 0 { // 如果 ID 不合法
 		return nil, ErrInvalidID // 回傳哨兵錯誤（呼叫方可以用 errors.Is 判斷）
@@ -103,6 +108,9 @@ func findUser(id int) (*User, error) { // 回傳使用者指標和錯誤（Go �
 // 只要實作 Error() string 方法，就是一個合法的 error。
 
 // ValidationError 是自訂的驗證錯誤型別
+// TS: class ValidationError extends Error { constructor(public field: string, message: string) { super(message) } }
+//
+//	Go 沒有繼承，不用 extends，只要實作 Error() string 方法就是 error
 type ValidationError struct { // 自訂錯誤結構體
 	Field   string // 哪個欄位出錯（例如 "age"、"email"）
 	Message string // 具體的錯誤訊息
@@ -160,6 +168,7 @@ func getUserProfile(id int) (*User, error) { // 中間層函式
 	user, err := getUserFromDB(id) // 呼叫底層資料庫函式
 	if err != nil {                // 如果底層出錯
 		// 用 %w 包裝原始錯誤：加上上下文，但保留原始錯誤供 errors.Is 使用
+		// TS: throw new Error(`取得使用者資料失敗 (id=${id})`, { cause: err })（ES2022 的 cause）
 		return nil, fmt.Errorf("取得使用者資料失敗 (id=%d): %w", id, err)
 	}
 	return user, nil // 成功，直接回傳
@@ -188,6 +197,9 @@ func getUserProfile(id int) (*User, error) { // 中間層函式
 //   - 程式邏輯錯誤（應該永遠不會發生的情況）
 
 // riskyOperation 示範 panic 和 recover 的用法
+// TS: 看起來像 try { throw ... } catch {}，但 Go 的 panic 只用在「不可恢復」的情況，
+//
+//	一般錯誤不要用 panic 模擬 throw；recover 也只能寫在 defer 裡
 func riskyOperation() { // 模擬一個可能 panic 的操作
 	defer func() { // defer 確保這個匿名函式在 riskyOperation 結束前執行
 		if r := recover(); r != nil { // recover() 攔截 panic，r 是 panic 的值
@@ -223,6 +235,7 @@ func main() { // 程式的入口點
 	fmt.Println("Go 的核心模式：呼叫函式 → 檢查 err → 處理或繼續") // 說明
 
 	// 成功的情況
+	// TS: try { const user = findUser(1) } catch (e) { ... }。Go 沒有 try，每次呼叫後直接檢查 err
 	user, err := findUser(1) // 呼叫 findUser，取得兩個回傳值
 	if err != nil {          // 永遠先檢查 err 是否為 nil
 		fmt.Println("  錯誤:", err) // 有錯誤就處理
@@ -258,7 +271,8 @@ func main() { // 程式的入口點
 	}
 
 	// errors.Is 的超能力：即使錯誤被包裝過，也能找到原始錯誤！
-	_, err = getUserProfile(999)     // 這會回傳「包裝過的」ErrNotFound
+	_, err = getUserProfile(999) // 這會回傳「包裝過的」ErrNotFound
+	// TS: 要自己一層層檢查 e.cause === NotFound；errors.Is 會自動走完整條錯誤鏈
 	if errors.Is(err, ErrNotFound) { // 即使被包裝了，errors.Is 也能穿透找到 ErrNotFound
 		fmt.Println("  包裝過的錯誤，errors.Is 也能找到原始的 ErrNotFound！") // 成功！
 	}
@@ -274,6 +288,7 @@ func main() { // 程式的入口點
 
 		// errors.As：從錯誤鏈中取出特定「型別」的錯誤
 		// errors.Is 比較「值」，errors.As 比較「型別」
+		// TS: if (e instanceof ValidationError) { e.field }。errors.As 多了「穿透包裝」的能力
 		var valErr *ValidationError  // 先宣告目標型別的變數
 		if errors.As(err, &valErr) { // 嘗試從 err 中取出 *ValidationError
 			fmt.Println("  出錯欄位:", valErr.Field)   // 取出額外資訊：哪個欄位
@@ -300,7 +315,7 @@ func main() { // 程式的入口點
 		fmt.Println("  外層錯誤:", err) // 印出包裝後的完整錯誤訊息
 
 		// errors.Unwrap：剝開一層包裝，取得被包裝的原始錯誤
-		inner := errors.Unwrap(err)   // 取得內層錯誤
+		inner := errors.Unwrap(err)   // 取得內層錯誤（TS: e.cause）
 		fmt.Println("  內層錯誤:", inner) // 印出原始的「資料庫連線失敗」
 	}
 
@@ -445,14 +460,14 @@ func main() { // 程式的入口點
 	// ========================================
 	// 9. 最佳實踐總結
 	// ========================================
-	fmt.Println("\n=== 9. 最佳實踐 ===")                     // 印出區塊標題
-	fmt.Println("  1. 永遠檢查 error，不要用 _ 忽略它")             // 規則 1
-	fmt.Println("  2. 用 fmt.Errorf + %w 包裝錯誤，保留上下文和錯誤鏈") // 規則 2
-	fmt.Println("  3. 底層回傳錯誤，上層處理錯誤（錯誤邊界）")              // 規則 3
-	fmt.Println("  4. 只在真正不可恢復的情況下使用 panic")             // 規則 4
-	fmt.Println("  5. 用 errors.Is 比較值，errors.As 比較型別")   // 規則 5
-	fmt.Println("  6. 哨兵錯誤用 ErrXxx 命名，方便呼叫方判斷")          // 規則 6
-	fmt.Println("  7. 用 Early Return 減少巢狀，保持 Happy Path 清晰")  // 規則 7
+	fmt.Println("\n=== 9. 最佳實踐 ===")                         // 印出區塊標題
+	fmt.Println("  1. 永遠檢查 error，不要用 _ 忽略它")                 // 規則 1
+	fmt.Println("  2. 用 fmt.Errorf + %w 包裝錯誤，保留上下文和錯誤鏈")     // 規則 2
+	fmt.Println("  3. 底層回傳錯誤，上層處理錯誤（錯誤邊界）")                  // 規則 3
+	fmt.Println("  4. 只在真正不可恢復的情況下使用 panic")                 // 規則 4
+	fmt.Println("  5. 用 errors.Is 比較值，errors.As 比較型別")       // 規則 5
+	fmt.Println("  6. 哨兵錯誤用 ErrXxx 命名，方便呼叫方判斷")              // 規則 6
+	fmt.Println("  7. 用 Early Return 減少巢狀，保持 Happy Path 清晰") // 規則 7
 
 	// ========================================
 	// 結語

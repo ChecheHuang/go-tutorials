@@ -2,6 +2,8 @@
 
 > **一句話總結：** 結構標籤就像「貼在箱子上的標籤」，告訴不同的系統（JSON、資料庫、驗證器）如何處理每個欄位。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -299,6 +301,68 @@ type ArticleQuery struct {
 // form 標籤和 json 標籤類似，但用於 URL 查詢參數
 // 搭配 c.ShouldBindQuery(&query) 使用
 ```
+
+---
+
+## 對照 TypeScript
+
+| 概念 | TypeScript（Node 生態） | Go |
+|------|-----------|-----|
+| 物件 → JSON 字串 | `JSON.stringify(user)` | `json.Marshal(user)`（回傳 `[]byte, error`） |
+| JSON 字串 → 物件 | `JSON.parse(str) as User`（不檢查） | `json.Unmarshal(data, &user)`（照 struct 型別解碼） |
+| 改欄位名稱 | 手動 mapping，或 class-transformer `@Expose({ name: "user_name" })` | `json:"user_name"` |
+| 輸出時隱藏欄位 | 手動 omit / `toJSON()` / class-transformer `@Exclude()` | `json:"-"` |
+| 空值不輸出 | 值是 `undefined` 的屬性 `JSON.stringify` 會略過 | `json:",omitempty"`（零值 `0`、`""`、`false`、`nil` 都略過） |
+| 請求驗證 | class-validator `@IsEmail()`、`@MinLength(3)` / zod | `binding:"required,email,min=3"` |
+| ORM 欄位設定 | TypeORM `@Column({ length: 200, nullable: false })`、`@Index()` | `gorm:"size:200;not null;index"` |
+| API 文件範例 | NestJS `@ApiProperty({ example: "alice" })` | `example:"alice"`（swag 讀取） |
+| 不固定結構 | `Record<string, unknown>` | `map[string]any` |
+| JSON 數字 | 一律 `number` | 解進 `any` 時一律 `float64`；解進 struct 時照欄位型別 |
+
+```ts
+// TS（NestJS 風格：class-validator + class-transformer + TypeORM 裝飾器疊在一起）
+@Entity()
+export class User {
+  @PrimaryGeneratedColumn() id: number;
+
+  @Column({ length: 50, unique: true })
+  @IsString() @MinLength(3) @MaxLength(50)
+  @ApiProperty({ example: "alice" })
+  username: string;
+
+  @Column()
+  @Exclude() // instanceToPlain() 時不輸出（ClassSerializerInterceptor 會自動呼叫）
+  password: string;
+
+  @Column({ nullable: true })
+  @IsOptional() @IsInt() @Min(0) @Max(150)
+  age?: number; // undefined 時 JSON.stringify 自動略過
+}
+
+const json = JSON.stringify(instanceToPlain(user));
+const parsed = JSON.parse(json) as User; // 只是型別宣稱，執行期什麼都沒檢查
+```
+
+```go
+// Go：同樣的資訊全部寫在 struct tag，一行一個欄位
+type User struct {
+	ID       uint   `json:"id"       gorm:"primaryKey"`
+	Username string `json:"username" gorm:"uniqueIndex;size:50" binding:"required,min=3,max=50" example:"alice"`
+	Password string `json:"-"        gorm:"not null"`
+	Age      int    `json:"age,omitempty" binding:"omitempty,min=0,max=150"`
+}
+
+data, err := json.Marshal(user) // Password 一定不會出現，不需要額外呼叫轉換函式
+var parsed User
+err = json.Unmarshal(data, &parsed) // 型別不符（如 "age":"abc"）會回傳 error
+```
+
+**心智轉換**：
+
+- **Tag 只是字串，不是裝飾器**。TS 的 `@MinLength(3)` 是函式呼叫，打錯字編譯就失敗；Go 的 `binding:"mni=3"` 編譯照過，要到執行期才出錯（`go vet` 只檢查 tag 的基本格式，不懂各套件的規則）。
+- **`omitempty` 比 `undefined` 更激進**。`JSON.stringify` 只略過 `undefined`，`0`、`""`、`false` 都會輸出；Go 的 `omitempty` 連 `0`、`""`、`false` 都略過。如果「0 分」要能輸出，就不要加 `omitempty`，或改用指標 `*int`（`nil` 才略過）。
+- **`json:"-"` 是雙向的，而且永遠生效**。class-transformer 的 `@Exclude()` 只在你呼叫 `instanceToPlain` 時有用；Go 的 `json:"-"` 在任何 `json.Marshal` / `c.JSON` 都會隱藏，`Unmarshal` 時也會忽略送進來的 `password`。
+- **欄位要大寫才會被看到**。Go 只序列化**匯出**（大寫開頭）的欄位；小寫欄位就算加了 `json` tag 也會被 `encoding/json` 忽略。這也是為什麼需要 `json:"id"` 把 `ID` 改成小寫。
 
 ---
 

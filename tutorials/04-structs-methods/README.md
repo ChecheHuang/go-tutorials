@@ -2,6 +2,8 @@
 
 > **一句話總結**：結構體就像「身分證」——把一個人的所有資料寫在同一張卡片上；方法就像「技能」——這個人能做什麼事。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -289,6 +291,67 @@ type Response struct {
     Data    interface{} `json:"data,omitempty"`
 }
 ```
+
+## 對照 TypeScript
+
+| 概念 | TypeScript | Go |
+|------|-----------|-----|
+| 定義資料形狀 | `class User { ... }` 或 `type User = { ... }` | `type User struct { ... }` |
+| 建構子 | `constructor(...) { this.x = ... }` | 普通函式 `func NewUser(...) *User`（慣例，不是語法） |
+| 方法 | 寫在 class 裡 `greet() { ... }` | 寫在外面 `func (u *User) Greet() { ... }` |
+| `this` | 隱含的 `this`，會因呼叫方式改變 | 明寫的接收者 `u`，永遠是那個值 |
+| 物件傳遞 | **永遠是參考**（傳進函式改了就是改原本的） | **預設複製**，要改原本的要用指標 `*User` |
+| 繼承 | `class Employee extends User` | 嵌套 `type Employee struct { User }`（組合） |
+| 公開 / 私有 | `public` / `private` / `#field` | 大寫開頭公開、小寫開頭私有（以**套件**為單位） |
+| JSON 欄位名 | 欄位名就是 JSON key，要改得自己轉換 | struct tag `` `json:"author_id"` `` |
+| 比較兩個物件 | `a === b` 比的是**是不是同一個參考** | `a == b` 比的是**每個欄位的值** |
+
+```ts
+// TS：class 包住資料和方法，物件永遠是參考
+class User {
+  constructor(public username: string, public email: string) {}
+  setEmail(e: string) { this.email = e; }
+}
+class Employee extends User {
+  constructor(username: string, email: string, public dept: string) {
+    super(username, email);
+  }
+}
+
+const a = new User("alice", "a@blog.com");
+const b = new User("alice", "a@blog.com");
+console.log(a === b);                       // false：不同的參考
+console.log(JSON.stringify(a));             // {"username":"alice","email":"a@blog.com"}
+```
+
+```go
+// Go：資料和方法分開寫，組合取代繼承
+type User struct {
+	Username string `json:"username"`
+	Email    string `json:"email"`
+}
+
+func NewUser(username, email string) *User { return &User{Username: username, Email: email} }
+func (u *User) SetEmail(e string)          { u.Email = e }
+
+type Employee struct {
+	User          // 嵌套：emp.Username、emp.SetEmail() 直接可用
+	Dept string
+}
+
+a := User{"alice", "a@blog.com"}
+b := User{"alice", "a@blog.com"}
+fmt.Println(a == b)            // true：每個欄位都相等
+out, _ := json.Marshal(a)      // {"username":"alice","email":"a@blog.com"}
+fmt.Println(string(out))
+```
+
+**心智轉換**：
+
+- **struct 預設是「值」，不是參考**。TS 的物件傳進函式、指派給另一個變數都還是同一個；Go 的 `b := a` 會複製一份，改 `b` 不會動到 `a`。要共享就用指標 `*User`，這也是為什麼要分值接收者和指標接收者。
+- **嵌套不是 `extends`**。`Employee` 不是一種 `User`，不能把 `Employee` 傳給要 `User` 參數的函式；它只是「裡面有一個 User，欄位和方法被提升上來」。需要「都能當同一種東西用」時，在 Go 是靠介面（第六課）。
+- **沒有 `this` 綁定問題**。TS 把 `obj.method` 拆出來傳會弄丟 `this`；Go 的 `u.SetEmail` 拆出來（方法值）會一直綁著那個 `u`。
+- **封裝的單位是套件，不是 class**。小寫欄位對同一個套件裡的所有程式碼都看得到，跟 TS 的 `private`（只有 class 內部）範圍不同。
 
 ## 常見問題（FAQ）
 

@@ -28,6 +28,7 @@ import (
 func ConcatPlus(n int) string {
 	s := ""
 	for i := 0; i < n; i++ {
+		// TS: let s = ""; s += "a"。V8 用 rope 優化，在 JS 裡通常不慢；Go 字串不可變，每次都整串複製，所以真的是 O(n²)
 		s += "a"
 	}
 	return s
@@ -35,6 +36,7 @@ func ConcatPlus(n int) string {
 
 // ConcatBuilder 用 strings.Builder（預分配緩衝區，O(n)）
 func ConcatBuilder(n int) string {
+	// TS: 最接近的是 const parts: string[] = []; parts.push("a"); parts.join("")。差別：Builder 可以用 Grow 先預留容量
 	var b strings.Builder
 	b.Grow(n)
 	for i := 0; i < n; i++ {
@@ -58,6 +60,7 @@ func SliceAppend(n int) []int {
 
 // SlicePrealloc 預分配容量
 func SlicePrealloc(n int) []int {
+	// TS: JS 陣列沒有「容量」概念（new Array(n) 是長度 n 的空洞陣列，不是預留空間）；Go 的 make 第三個參數才是容量
 	s := make([]int, 0, n)
 	for i := 0; i < n; i++ {
 		s = append(s, i)
@@ -78,6 +81,7 @@ func SearchSlice(data []string, target string) bool {
 	return false
 }
 
+// TS: 等同 Set.has(target) 或 Map.has(target)；SearchSlice 則像 array.includes(target)，是線性搜尋
 func SearchMap(data map[string]bool, target string) bool {
 	return data[target]
 }
@@ -88,6 +92,7 @@ func SearchMap(data map[string]bool, target string) bool {
 
 func simulateLoadTest(name string, fn func(), concurrency, requestsPerWorker int) {
 	start := time.Now()
+	// TS: 用 autocannon 或 k6 打 HTTP 才是真的壓測；這裡用 goroutine 在同一個程序裡模擬「多個 worker 同時跑」
 	done := make(chan struct{}, concurrency*requestsPerWorker)
 
 	for w := 0; w < concurrency; w++ {

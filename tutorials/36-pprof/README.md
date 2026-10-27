@@ -2,6 +2,8 @@
 
 > **一句話總結**：pprof 就像程式的 X 光片，讓你看透程式內部哪裡在浪費 CPU、哪裡在吃記憶體，用數據而非猜測來優化效能。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -425,6 +427,49 @@ func TestMain(m *testing.M) {
 | 鎖競爭嚴重 | Mutex Profile | `go tool pprof .../mutex` |
 | 程式回應慢但 CPU 不高 | Block Profile | `go tool pprof .../block` |
 | 頻繁 GC | Heap + `runtime.ReadMemStats` | 檢查 `alloc_objects` |
+
+## 對照 TypeScript
+
+Node 沒有「一行 import 就掛好所有 profile」的內建端點，工具比較分散：V8 內建的 CPU profiler / heap snapshot、Chrome DevTools、clinic.js 等。概念（取樣、火焰圖、alloc vs 存活物件）是相通的。
+
+| 想做的事 | Node | Go |
+|------|-----------|-----|
+| CPU profile（開發時） | `node --cpu-prof app.js` → 產生 `.cpuprofile`，丟進 Chrome DevTools 看 | `go test -bench=. -cpuprofile=cpu.prof` → `go tool pprof cpu.prof` |
+| 線上服務即時抓 | `node --inspect` 連 DevTools；或程式裡用 `node:inspector` 的 `Profiler.start/stop` | `import _ "net/http/pprof"` → `go tool pprof http://host/debug/pprof/profile?seconds=30` |
+| 記憶體 | Heap snapshot（`v8.writeHeapSnapshot()`、DevTools Memory 面板）、`--heap-prof` 取樣 | `/debug/pprof/heap`（`inuse_space` / `alloc_space`） |
+| 火焰圖 | DevTools Performance 面板、`clinic flame`、`0x` | `go tool pprof -http=:8081 cpu.prof` 內建 |
+| 「並發單位」洩漏 | 沒有 goroutine；看未 resolve 的 Promise、殘留的 timer/listener（`clinic doctor`、`process.getActiveResourcesInfo()`） | `/debug/pprof/goroutine` 直接列出每個 goroutine 卡在哪一行 |
+| 事件迴圈 / 阻塞 | `perf_hooks.monitorEventLoopDelay()`、`clinic bubbleprof` | Block / Mutex Profile |
+
+```ts
+// TS（Node）：程式內手動採集 CPU profile
+import { Session } from 'node:inspector/promises';
+import { writeFileSync } from 'node:fs';
+
+const session = new Session();
+session.connect();
+await session.post('Profiler.enable');
+await session.post('Profiler.start');
+heavyWork();
+const { profile } = await session.post('Profiler.stop');
+writeFileSync('cpu.cpuprofile', JSON.stringify(profile)); // 用 Chrome DevTools 打開
+```
+
+```go
+// Go：程式內手動採集 CPU profile
+f, _ := os.Create("cpu.prof")
+defer f.Close()
+pprof.StartCPUProfile(f) // import "runtime/pprof"
+heavyWork()
+pprof.StopCPUProfile() // 之後 go tool pprof cpu.prof
+```
+
+**心智轉換**：
+
+- **Go 的 profiler 是標準庫的一部分**，正式環境開 `/debug/pprof` 是常見做法（記得只對內網開放）；Node 的 `--inspect` 會開一個可以執行任意程式碼的除錯埠，**絕對不能**對外開，線上通常改用 APM 或按需採集。
+- **Node 單執行緒，「CPU 高」幾乎等於「event loop 被卡住」**，所有請求一起變慢；Go 會把工作分到多核心，CPU 高不一定讓其他請求變慢，要搭配 Block / Mutex Profile 看是不是在搶鎖。
+- **Goroutine 洩漏在 Node 沒有直接對應**。最接近的是「永遠不會 resolve 的 Promise 一直掛著閉包」或忘記 `removeListener`，但 Go 的 goroutine 有自己的 stack，洩漏的成本更明顯，也更容易用 profile 抓到。
+- **字串拼接的直覺要重建**：V8 的 `+=` 內部用 rope 優化，通常不太慢；Go 的字串不可變，迴圈裡 `+=` 會一直重新分配，要用 `strings.Builder`。
 
 ## FAQ
 

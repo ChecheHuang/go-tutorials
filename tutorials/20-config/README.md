@@ -2,6 +2,8 @@
 
 > **一句話總結**：設定值絕不能硬寫在程式碼裡，要從環境變數讀取，讓同一份程式碼能在不同環境運行。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -620,6 +622,61 @@ v.Unmarshal(&config)                         // 把所有設定解析到 struct
 v.WatchConfig()                              // 監控設定檔變更
 v.OnConfigChange(func(e fsnotify.Event) {})  // 變更時的回呼
 ```
+
+## 對照 TypeScript
+
+| 概念 | TypeScript / Node | Go |
+|------|-----------|-----|
+| 讀環境變數 | `process.env.PORT`（型別 `string \| undefined`） | `os.Getenv("PORT")`（沒設定回傳 `""`，分不出「沒設」和「設成空字串」；要分就用 `os.LookupEnv`） |
+| 載入 `.env` | `dotenv`（`import "dotenv/config"`）或 Node 20.6+ 的 `node --env-file=.env` | `godotenv`，或交給 viper |
+| 多來源合併 + 預設值 | `convict`、`node-config`，或自己 `{ ...defaults, ...fileConfig, ...envConfig }` | `viper`：`SetDefault` + `ReadInConfig` + `AutomaticEnv` |
+| 型別轉換 | 手動 `Number(process.env.PORT)`，或用 zod `z.coerce.number()` | `v.Unmarshal(&cfg)` 依 struct 欄位型別自動轉（`"30s"` → `time.Duration`） |
+| 設定的型別 | `z.infer<typeof schema>` 或 `interface Config` | `type Config struct { ... }` |
+| 啟動時驗證 | `schema.parse(process.env)`，失敗丟例外 | 自己寫 `ValidateConfig`，失敗 `log.Fatalf` |
+| 熱重載 | 自己用 `fs.watch` 重新讀 | `v.WatchConfig()` + `OnConfigChange` |
+
+```ts
+// TS：dotenv + zod —— 載入、轉型、驗證一次完成
+import "dotenv/config"; // 預設「不會」覆蓋已存在的環境變數 → 環境變數優先於 .env
+import { z } from "zod";
+
+const Env = z.object({
+  APP_PORT: z.coerce.number().int().min(1).max(65535).default(8080),
+  APP_ENV: z.enum(["development", "staging", "production", "test"]).default("development"),
+  DB_DSN: z.string().min(1),
+  JWT_SECRET: z.string().default("change-me-in-production"),
+});
+
+export const config = Env.parse(process.env); // 缺 DB_DSN 就直接丟錯 → Fail Fast
+export type Config = z.infer<typeof Env>;
+```
+
+```go
+// Go：viper 合併來源 → Unmarshal 到 struct → 自己驗證
+v := viper.New()
+v.SetDefault("app.port", 8080)                     // 1. 預設值
+v.SetConfigName("config")
+v.AddConfigPath(".")
+_ = v.ReadInConfig()                               // 2. config.yaml（找不到也沒關係）
+v.SetEnvPrefix("APP")
+v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+v.AutomaticEnv()                                   // 3. 環境變數 APP_APP_PORT 蓋過前面
+
+var cfg Config
+if err := v.Unmarshal(&cfg); err != nil {          // 型別轉換交給 mapstructure
+	log.Fatalf("解析設定失敗: %v", err)
+}
+if err := ValidateConfig(&cfg); err != nil {       // 驗證要自己寫（或用 go-playground/validator）
+	log.Fatalf("設定驗證失敗: %v", err)
+}
+```
+
+**心智轉換**：
+
+- **`os.Getenv` 不會給你 `undefined`**。TS 的 `process.env.X` 沒設就是 `undefined`，可以用 `??` 給預設值；Go 回傳空字串 `""`，所以「沒設定」和「刻意設成空」要用 `os.LookupEnv` 才分得出來。
+- **Unmarshal 不等於驗證**。TS 用 zod 時「轉型 + 驗證」常常一步完成；viper 只負責把值塞進 struct（轉不過去才報錯），**值合不合理**（Port 範圍、必填欄位）要另外寫 `ValidateConfig`。
+- **viper 的環境變數對應不是魔法**。TS 裡你直接讀 `process.env.DB_DSN`；viper 要靠 `SetEnvPrefix` + `SetEnvKeyReplacer` 把 `database.dsn` 轉成 `APP_DATABASE_DSN`，名字對不上就讀不到——這是最常見的「怎麼設了沒效」原因。
+- **設定是一次讀進 struct，再往下傳**。與其在程式各處到處 `process.env.XXX`，Go 的慣例是 `main()` 讀一次 `Config`，再用依賴注入傳給需要的元件。
 
 ## 常見問題 FAQ
 

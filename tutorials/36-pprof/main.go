@@ -15,7 +15,7 @@
 //   3. go tool pprof http://localhost:6060/debug/pprof/profile
 //   4. 在 pprof 工具裡分析（top、list、web 指令）
 //
-// 執行方式：go run ./tutorials/32-pprof
+// 執行方式：go run ./tutorials/36-pprof
 // 然後在另一個終端：go tool pprof http://localhost:6060/debug/pprof/heap
 // ==========================================================================
 
@@ -26,7 +26,7 @@ import (
 	"log"
 	"math"
 	"net/http"
-	_ "net/http/pprof" // 這一行自動把 pprof handler 掛載到預設 ServeMux
+	_ "net/http/pprof" // 這一行自動把 pprof handler 掛載到預設 ServeMux（TS: Node 沒有對應的內建端點，要用 node --inspect 或 node:inspector 自己做；--inspect 不能對外開）
 	"runtime"
 	"strings"
 	"sync"
@@ -41,6 +41,8 @@ import (
 // 每次 += 都建立新字串，O(n²) 記憶體分配
 func inefficientStringConcat(n int) string {
 	result := ""
+	// TS: let s = ''; for (...) s += `item-${i},`; 在 V8 通常不慢（內部有 rope 優化）。
+	//     Go 的 string 不可變、沒有這種優化，迴圈裡 += 每次都複製整條字串。
 	for i := range n {
 		result += fmt.Sprintf("item-%d,", i) // ❌ 低效：每次都重新分配
 	}
@@ -49,6 +51,7 @@ func inefficientStringConcat(n int) string {
 
 // efficientStringConcat 高效的字串拼接
 func efficientStringConcat(n int) string {
+	// TS: 最接近的是先收進陣列再 parts.join('')；Go 的 strings.Builder 還能 Grow 預先配好容量
 	var sb strings.Builder
 	sb.Grow(n * 10) // 預先分配足夠空間
 	for i := range n {
@@ -91,6 +94,8 @@ func (m *memoryLeakSimulator) size() int {
 
 // goroutineLeak 模擬 goroutine 洩漏
 func goroutineLeak() {
+	// TS: 類似 new Promise(() => {}) 永遠不 resolve，await 它的 async 函式就一直掛著閉包。
+	//     差別：每個 goroutine 有自己的 stack（至少 2KB），而且 /debug/pprof/goroutine 能直接列出卡在哪一行。
 	ch := make(chan int) // 無緩衝 channel，沒有人讀取
 	go func() {
 		<-ch // goroutine 永遠阻塞在這裡！（洩漏）
@@ -112,11 +117,11 @@ func goroutineLeak() {
 //   }
 //
 //   // 執行並生成 CPU profile：
-//   go test -bench=. -cpuprofile=cpu.prof ./tutorials/32-pprof/
+//   go test -bench=. -cpuprofile=cpu.prof ./tutorials/36-pprof/
 //   go tool pprof cpu.prof
 //
 //   // 生成 Memory profile：
-//   go test -bench=. -memprofile=mem.prof ./tutorials/32-pprof/
+//   go test -bench=. -memprofile=mem.prof ./tutorials/36-pprof/
 //   go tool pprof mem.prof
 
 // ==========================================================================
@@ -125,6 +130,7 @@ func goroutineLeak() {
 
 // printMemStats 印出當前記憶體使用狀況
 func printMemStats(label string) {
+	// TS: process.memoryUsage()（rss、heapUsed、heapTotal）。Go 多了 TotalAlloc（累計分配）和 NumGC 可以直接看 GC 壓力
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	fmt.Printf("\n[%s] 記憶體統計：\n", label)
@@ -132,7 +138,7 @@ func printMemStats(label string) {
 	fmt.Printf("  TotalAlloc（累計）:  %7.2f KB\n", float64(m.TotalAlloc)/1024)
 	fmt.Printf("  HeapObjects（物件數）: %d\n", m.HeapObjects)
 	fmt.Printf("  NumGC（GC 次數）:     %d\n", m.NumGC)
-	fmt.Printf("  Goroutines:           %d\n", runtime.NumGoroutine())
+	fmt.Printf("  Goroutines:           %d\n", runtime.NumGoroutine()) // TS: Node 沒有對應數字（單執行緒）；最接近的是 process.getActiveResourcesInfo().length
 }
 
 // ==========================================================================
@@ -174,7 +180,7 @@ func benchmarkHandler(w http.ResponseWriter, r *http.Request) {
 
 func main() {
 	fmt.Println("==========================================")
-	fmt.Println(" 第三十二課：pprof 效能分析")
+	fmt.Println(" 第三十六課：pprof 效能分析")
 	fmt.Println("==========================================")
 
 	// ──── 1. 記憶體分配對比 ────
@@ -186,6 +192,7 @@ func main() {
 	fmt.Printf("\n低效拼接耗時: %v\n", time.Since(start))
 	printMemStats("低效拼接後")
 
+	// TS: 要用 node --expose-gc 啟動才能呼叫 global.gc()；Go 的 runtime.GC() 隨時可呼叫
 	runtime.GC() // 強制 GC，清理上一個測試的垃圾
 
 	start = time.Now()
@@ -250,6 +257,8 @@ func main() {
 	fmt.Println()
 
 	// 加入業務 handler
+	// TS: 線上 Node 服務通常不開 --inspect，而是靠 APM（Datadog、Elastic）或 clinic.js 在壓測環境重現；
+	//     Go 則常把 pprof 開在只對內網的 port（像這裡的 :6060），需要時直接連上去抓
 	http.HandleFunc("/benchmark", benchmarkHandler)
 
 	// 啟動在 :6060（不佔用 :8080，與其他課程共存）

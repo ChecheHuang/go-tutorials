@@ -17,7 +17,7 @@
 //   5. sync.Mutex     — 保護共享資料，防止同時寫入造成混亂
 //   6. context.Context — 傳遞取消訊號和超時設定
 //
-// 執行方式：go run ./tutorials/19-goroutines
+// 執行方式：go run ./tutorials/25-goroutines
 // ==========================================================================
 
 package main // 宣告這是 main 套件
@@ -43,6 +43,7 @@ import ( // 匯入所有需要的套件
 //   - 由 Go runtime 管理（不是 OS），排程更高效
 
 // cookDish 模擬煮一道菜（耗時操作）
+// TS: 在 Node 會寫成 async function cookDish() { await sleep(ms) }。Go 不需要 async：寫成普通的阻塞函式，要並發時由呼叫端加 go
 func cookDish(dish string, duration time.Duration) { // 接受菜名和烹飪時間
 	fmt.Printf("開始煮：%s\n", dish)                 // 宣告開始
 	time.Sleep(duration)                         // 模擬烹飪耗時（實際上可能是 DB 查詢、API 呼叫）
@@ -68,6 +69,8 @@ func demonstrateGoroutine() { // 函式：示範 goroutine
 
 	start = time.Now() // 重新記錄開始時間
 
+	// TS: await Promise.all([cook("牛排"), cook("義大利麵"), cook("沙拉")])。
+	// 差別：Promise.all 是單執行緒輪流等 I/O；goroutine 會被排到多個 CPU 核心「真的同時」跑
 	wg.Add(3)   // 告訴 WaitGroup：我要等 3 個 goroutine
 	go func() { // go 關鍵字：在新的 goroutine 中執行
 		defer wg.Done()                      // defer：函式結束時通知 WaitGroup「我完成了」
@@ -137,6 +140,8 @@ func demonstrateChannel() { // 函式：示範 Channel
 	// ---- 無緩衝 Channel ----
 	fmt.Println("\n--- 無緩衝 Channel（同步）---") // 小標題
 
+	// TS: 沒有內建對應；最接近的是 worker_threads 的 MessageChannel / postMessage。
+	// 差別：channel 是語言內建、有型別、會阻塞，而且是同一個程序裡的 goroutine 之間傳遞，不需要複製到另一個 isolate
 	ch := make(chan string) // 建立一個無緩衝的字串 channel
 
 	// 在 goroutine 中發送訊息
@@ -146,6 +151,7 @@ func demonstrateChannel() { // 函式：示範 Channel
 		// 注意：這裡會「阻塞」，直到有人接收才繼續
 	}()
 
+	// TS: 感覺像 const msg = await promise，但 Go 是「這個 goroutine 被阻塞」，其他 goroutine 照樣在跑，不需要 event loop
 	msg := <-ch             // <- 是接收操作：從 channel 取出訊息（阻塞直到有資料）
 	fmt.Println("收到:", msg) // 印出收到的訊息
 
@@ -214,6 +220,7 @@ func demonstrateSelect() { // 函式：示範 select
 
 	// select：哪個 channel 有資料就處理哪個（都有的話隨機選一個）
 	for i := 0; i < 2; i++ { // 接收兩次（因為兩個 channel 都有資料）
+		// TS: 類似 await Promise.race([p1, p2])。差別：select 沒選中的 channel 不會被「消耗」，下次迴圈還能再收
 		select { // select 語法，類似 switch 但用於 channel
 		case msg1 := <-ch1: // 如果 ch1 有資料
 			fmt.Println("收到 ch1:", msg1) // 處理 ch1 的訊息
@@ -255,6 +262,8 @@ type SafeCounter struct { // 定義結構體
 }
 
 // Increment 安全地讓計數器加 1
+// TS: Node 主執行緒裡 count++ 不會被打斷，所以平常不用鎖（只有 SharedArrayBuffer 才需要 Atomics）；
+// Go 的 goroutine 會在多核心上同時跑，共享變數一定要 Mutex 或 atomic 保護
 func (c *SafeCounter) Increment() { // 指標接收者（需要修改 count）
 	c.mu.Lock()         // 加鎖：我要開始修改，其他人等一下
 	defer c.mu.Unlock() // defer 確保函式結束時一定解鎖（就算 panic 也會解鎖）
@@ -324,6 +333,7 @@ func demonstrateContext() { // 函式：示範 Context
 	// ---- context.WithCancel：手動取消 ----
 	fmt.Println("\n--- WithCancel（手動取消）---") // 小標題
 
+	// TS: const ac = new AbortController(); task(ac.signal); ac.abort()。ctx ≈ signal，cancel() ≈ abort()
 	ctx, cancel := context.WithCancel(context.Background()) // 建立可取消的 Context
 	// cancel 是一個函式，呼叫它就會取消這個 Context
 	// 注意：一定要呼叫 cancel 來釋放資源！
@@ -338,6 +348,7 @@ func demonstrateContext() { // 函式：示範 Context
 	fmt.Println("\n--- WithTimeout（超時自動取消）---") // 小標題
 
 	// 建立一個 150ms 後自動取消的 Context
+	// TS: AbortSignal.timeout(150)
 	ctxTimeout, cancelTimeout := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancelTimeout() // 即使 timeout 會自動取消，最佳實踐仍要呼叫 cancel 釋放資源
 
@@ -392,6 +403,8 @@ func worker(id int, jobs <-chan Job, results chan<- Result, wg *sync.WaitGroup) 
 func demonstrateWorkerPool() { // 函式：示範 Worker Pool
 	fmt.Println("\n=== 7. Worker Pool 模式 ===") // 印出標題
 
+	// TS: 類似 const limit = pLimit(3); await Promise.all(jobs.map(j => limit(() => work(j))))。
+	// 差別：p-limit 只限制「同時在等的 Promise」數量；這裡的 3 個 worker 可以同時佔用 3 個 CPU 核心
 	const numWorkers = 3 // 工人數量（固定 3 個 goroutine）
 	const numJobs = 10   // 工作總數（10 個工作）
 
@@ -434,7 +447,7 @@ func demonstrateWorkerPool() { // 函式：示範 Worker Pool
 
 func main() { // 程式進入點
 	fmt.Println("==========================================") // 分隔線
-	fmt.Println(" 第十九課：Goroutine 與並發")                        // 標題
+	fmt.Println(" 第二十五課：Goroutine 與並發")                       // 標題
 	fmt.Println("==========================================") // 分隔線
 
 	demonstrateGoroutine()  // 示範 1：Goroutine 基礎（循序 vs 並發）
@@ -449,6 +462,6 @@ func main() { // 程式進入點
 	fmt.Println(" 教學完成！")                                           // 結尾
 	fmt.Println("==========================================")       // 分隔線
 	fmt.Println()                                                   // 空行
-	fmt.Println("💡 進階挑戰：執行 go run -race ./tutorials/19-goroutines") // 提示 race detector
+	fmt.Println("💡 進階挑戰：執行 go run -race ./tutorials/25-goroutines") // 提示 race detector
 	fmt.Println("   這個旗標會啟用「競態條件偵測器」，幫你找並發 bug")                    // 說明用途
 }

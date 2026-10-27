@@ -3,6 +3,8 @@
 > **HTTP = 瀏覽器和伺服器之間溝通的語言。**
 > 你在瀏覽器輸入網址按下 Enter，到網頁出現在螢幕上 — 中間就是 HTTP 在運作。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -277,6 +279,88 @@ Gin 還提供：
 | `r.URL.Query().Get("key")` | `c.Query("key")` |
 
 **理解標準庫的 HTTP，就能理解 Gin 在背後幫你做了什麼。**
+
+---
+
+## 對照 TypeScript
+
+| 概念 | TypeScript（Node） | Go |
+|------|-----------|-----|
+| 內建 HTTP 模組 | `node:http` 的 `http.createServer()` | `net/http` |
+| 常用框架 | Express / Fastify | Gin（下一課） |
+| Handler 簽名 | `(req, res) => { ... }` | `func(w http.ResponseWriter, r *http.Request)` |
+| 註冊路由 | `app.get("/api/users", fn)` | `http.HandleFunc("/api/users", fn)`（本課用 `switch r.Method` 分流） |
+| 啟動伺服器 | `app.listen(9090)` / `server.listen(9090)` | `http.ListenAndServe(":9090", nil)` |
+| 讀查詢參數 | `req.query.keyword`（Express） | `r.URL.Query().Get("keyword")` |
+| 讀 JSON body | `app.use(express.json())` 後讀 `req.body` | `json.NewDecoder(r.Body).Decode(&v)` |
+| 回 JSON + 狀態碼 | `res.status(201).json(user)` | `w.Header().Set(...)` → `w.WriteHeader(201)` → `json.NewEncoder(w).Encode(user)` |
+| 物件 ↔ JSON 字串 | `JSON.stringify` / `JSON.parse` | `json.Marshal` / `json.Unmarshal` |
+| 併發模型 | 單執行緒 event loop | **每個請求一個 goroutine**，可能同時執行 |
+
+```ts
+// TS（Express）：框架幫你分方法、解析 JSON body
+import express from "express";
+
+type User = { id: number; name: string; age: number };
+const users: User[] = [{ id: 1, name: "Alice", age: 25 }];
+
+const app = express();
+app.use(express.json());
+
+app.get("/api/users", (_req, res) => {
+  res.json(users);
+});
+
+app.post("/api/users", (req, res) => {
+  const newUser: User = { ...req.body, id: users.length + 1 }; // 型別只是「宣稱」，沒有執行期檢查
+  users.push(newUser);
+  res.status(201).json(newUser);
+});
+
+app.listen(9090);
+```
+
+```go
+// Go（net/http 標準庫）：自己分方法、自己解碼
+type User struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+	Age  int    `json:"age"`
+}
+
+func usersHandler(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(users)
+	case http.MethodPost:
+		var newUser User
+		if err := json.NewDecoder(r.Body).Decode(&newUser); err != nil {
+			http.Error(w, "無效的 JSON", http.StatusBadRequest) // 型別對不上會真的解碼失敗
+			return
+		}
+		newUser.ID = len(users) + 1
+		users = append(users, newUser)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(newUser)
+	default:
+		http.Error(w, "不支援的方法", http.StatusMethodNotAllowed)
+	}
+}
+
+func main() {
+	http.HandleFunc("/api/users", usersHandler)
+	log.Fatal(http.ListenAndServe(":9090", nil))
+}
+```
+
+**心智轉換**：
+
+- **Go 的標準庫就能上線**。Node 的 `http.createServer` 很陽春，大家幾乎都直接用 Express；Go 的 `net/http` 是生產等級的伺服器（Gin 底層也是它），Go 1.22 起 `ServeMux` 還支援 `mux.HandleFunc("GET /api/users/{id}", ...)` 這種寫法。
+- **JSON 解碼會「真的」檢查型別**。TS 的 `req.body as User` 只是騙編譯器，`"age": "abc"` 照樣進來；Go 的 `Decode` 遇到 `"age": "abc"` 會回傳錯誤。但 Go 也不會幫你檢查「必填」，缺欄位就是零值，驗證要靠第 13 課的 binding tag。
+- **順序很重要：Header → WriteHeader → Body**。和 Node 的 `res.setHeader` 一樣，body 一開始寫出去 header 就送出了；Go 沒呼叫 `WriteHeader` 就寫 body，狀態碼會自動是 200。
+- **Handler 會被同時執行**。Node 單執行緒，改全域陣列很安全；Go 每個請求跑在自己的 goroutine 上，本課直接 `append` 全域 `users` 只是示範，真實專案要用 `sync.Mutex` 或資料庫保護。
 
 ---
 

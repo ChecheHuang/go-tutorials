@@ -2,6 +2,8 @@
 
 > **一句話總結**：OpenTelemetry 就像包裹追蹤系統（FedEx/DHL），讓你追蹤每一個請求在多個服務之間的完整旅程，精準找出「時間花在哪裡」。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -525,6 +527,73 @@ server := grpc.NewServer(
 | 單一服務內的小函式 | | 是（避免太多 Span）|
 
 > **原則**：Span 有開銷（建立、傳送、儲存），不要對每個函式都建立 Span。一般來說，跨越服務邊界（HTTP、gRPC、DB 查詢）的操作用 Span，同一服務內的小步驟用 Event。
+
+## 對照 TypeScript
+
+OpenTelemetry 是跨語言標準，Trace / Span / Attributes / Events / Status / W3C `traceparent` / OTLP 在 Node 和 Go **完全相同**，同一個 Jaeger 可以同時看 Node 和 Go 服務串起來的 Trace。真正的差別在「context 怎麼傳」和「自動埋點怎麼做」。
+
+| 概念 | TypeScript（`@opentelemetry/sdk-node`） | Go（otel-go） |
+|------|-----------|-----|
+| 初始化 | `new NodeSDK({ traceExporter, instrumentations }).start()` | 手動組 `sdktrace.NewTracerProvider(...)` + `otel.SetTracerProvider` |
+| 取得 tracer | `trace.getTracer('svc')` | `otel.Tracer("svc")` |
+| 開 Span | `tracer.startActiveSpan('name', span => { ...; span.end() })` | `ctx, span := tracer.Start(ctx, "name"); defer span.End()` |
+| 目前的 Span 存在哪 | **隱式**：`AsyncLocalStorage`（`context.active()`） | **顯式**：`ctx context.Context` 當第一個參數一路傳 |
+| 自動埋點 | `@opentelemetry/auto-instrumentations-node` 在 `require` 時 monkey-patch `http`、`express`、`pg`… | **沒有 monkey-patch**，要自己包：`otelhttp.NewHandler`、`otelgin.Middleware`、`otelgrpc`… |
+| 屬性 / 事件 / 狀態 | `span.setAttribute()`、`addEvent()`、`setStatus({ code: SpanStatusCode.ERROR })` | `SetAttributes(attribute.String(...))`、`AddEvent()`、`SetStatus(codes.Error, ...)` |
+| 跨服務注入 | `propagation.inject(context.active(), headers)` | `otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(h))` |
+| 結束前送出 | `await sdk.shutdown()` | `defer tp.Shutdown(ctx)` |
+
+```ts
+// TS：tracing.ts 必須在其他模組之前載入（node --import ./tracing.js app.js）
+import { NodeSDK } from '@opentelemetry/sdk-node';
+import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
+new NodeSDK({ traceExporter: new OTLPTraceExporter(), instrumentations: [getNodeAutoInstrumentations()] }).start();
+
+// app.ts：子 Span 不用傳 ctx，AsyncLocalStorage 自動找到 parent
+import { trace, SpanStatusCode } from '@opentelemetry/api';
+const tracer = trace.getTracer('order');
+
+async function handleOrder(id: string) {
+  return tracer.startActiveSpan('handleOrder', async (span) => {
+    try {
+      span.setAttribute('order.id', id);
+      await validateOrder(id); // 裡面再 startActiveSpan，自動成為子 Span
+    } catch (err) {
+      span.recordException(err as Error);
+      span.setStatus({ code: SpanStatusCode.ERROR });
+      throw err;
+    } finally {
+      span.end();
+    }
+  });
+}
+```
+
+```go
+// Go：ctx 是 parent 的唯一來源，忘了傳就斷鏈
+var tracer = otel.Tracer("order")
+
+func handleOrder(ctx context.Context, id string) error {
+	ctx, span := tracer.Start(ctx, "handleOrder")
+	defer span.End()
+	span.SetAttributes(attribute.String("order.id", id))
+
+	if err := validateOrder(ctx, id); err != nil { // 一定要把新的 ctx 傳下去
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "驗證失敗")
+		return err
+	}
+	return nil
+}
+```
+
+**心智轉換**：
+
+- **Node 的 context 是「隱形」的，Go 的是「看得見」的**。Node 靠 `AsyncLocalStorage` 自動追蹤 async 呼叫鏈；Go 一定要把 `tracer.Start` 回傳的**新 ctx** 傳下去。最常見的 bug 是寫成 `_, span := tracer.Start(ctx, ...)` 後繼續傳舊的 ctx，子 Span 就掛錯 parent。
+- **Node 的自動埋點是 monkey-patch，Go 沒有這招**。在 Node 裝好 auto-instrumentations 就能看到 HTTP、DB 的 Span；在 Go 要逐一換成 `otelhttp`、`otelgin`、`otelgrpc`、`otelsql` 包過的版本。
+- **Node 的 tracing 初始化要搶在最前面載入**（`--import` / `--require`），否則 monkey-patch 來不及套用；Go 沒有這個順序問題，在 `main()` 開頭初始化即可。
+- **取樣、Exporter、Collector、W3C 格式這部分跟語言無關**，Node 做法相同。
 
 ## FAQ
 

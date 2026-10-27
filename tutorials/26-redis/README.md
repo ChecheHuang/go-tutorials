@@ -2,6 +2,8 @@
 
 > **一句話總結**：Redis 是一個「超快速的記憶體資料庫」，把常用資料放在記憶體裡，速度比資料庫快 100 倍以上。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -219,6 +221,67 @@ fmt.Printf("第 %d 名", rank+1)
   articleviews100
 ```
 
+## 對照 TypeScript
+
+| 概念 | TypeScript（ioredis） | Go（go-redis/v9） |
+|------|-----------|-----|
+| 建立客戶端 | `new Redis("redis://localhost:6379")` | `redis.NewClient(opt)`（`opt` 來自 `redis.ParseURL`） |
+| 連線模型 | 每個 client 一條連線，靠 pipelining 多工；斷線自動重連 | 內建**連線池**（預設大小約 `10 × GOMAXPROCS`），可被很多 goroutine 同時使用 |
+| 每次呼叫要帶什麼 | 不用 | **每個指令第一個參數都是 `ctx`**（可設超時、取消） |
+| 設定 TTL | `await redis.set(key, val, "EX", 300)` | `client.Set(ctx, key, val, 5*time.Minute)`（`0` = 不過期） |
+| key 不存在 | `get` 回傳 **`null`**（不是錯誤） | `Get(...).Result()` 回傳 **`redis.Nil` 錯誤** |
+| 取結果 | `await` 拿到值 | `.Result()` 拿 `(值, error)`；只要錯誤用 `.Err()` |
+| 回傳型別 | 大多是 `string` / `string[]`，數字要自己 `Number()` | 依指令有型別：`Incr` → `int64`、`ZRevRangeWithScores` → `[]redis.Z` |
+| 物件存取 | `JSON.stringify` / `JSON.parse` | `json.Marshal` / `json.Unmarshal`（`[]byte` 可以直接丟給 `Set`） |
+| Pipeline | `redis.pipeline().incr(k).expire(k, 60).exec()` | `client.Pipelined(ctx, func(p redis.Pipeliner) error { ... })` |
+
+```ts
+// TS + ioredis：Cache-Aside
+import Redis from "ioredis";
+const redis = new Redis(process.env.REDIS_URL ?? "redis://localhost:6379");
+
+async function getUser(id: number): Promise<User> {
+  const key = `user:${id}`;
+  const cached = await redis.get(key);   // 不存在 → null
+  if (cached !== null) return JSON.parse(cached) as User;
+
+  const user = await db.findUser(id);    // Cache Miss → 查資料庫
+  await redis.set(key, JSON.stringify(user), "EX", 300);
+  return user;
+}
+```
+
+```go
+// Go + go-redis：Cache-Aside
+func getUser(ctx context.Context, client *redis.Client, id int) (*User, error) {
+	key := fmt.Sprintf("user:%d", id)
+	cached, err := client.Get(ctx, key).Result()
+	switch {
+	case err == nil: // Cache Hit
+		var u User
+		if err := json.Unmarshal([]byte(cached), &u); err != nil {
+			return nil, err
+		}
+		return &u, nil
+	case errors.Is(err, redis.Nil): // 不存在 → 繼續往下查 DB（不是錯誤！）
+	default: // 真正的錯誤：連線失敗、超時……
+		return nil, fmt.Errorf("redis: %w", err)
+	}
+
+	user := db.FindUser(id)
+	data, _ := json.Marshal(user)
+	client.Set(ctx, key, data, 5*time.Minute)
+	return user, nil
+}
+```
+
+**心智轉換**：
+
+- **「不存在」在 Go 是一個 error**。ioredis 用 `null` 表示沒有這個 key，你只要 `if (cached === null)`；go-redis 回傳的是 `redis.Nil` 錯誤，如果只寫 `if err != nil { return err }`，**每一次 Cache Miss 都會被當成失敗**。一定要先判斷 `redis.Nil`。
+- **每個指令都要傳 `ctx`**。這不是囉嗦：HTTP 請求的 `ctx` 一路傳進來，客戶端斷線或超時時，Redis 指令也會跟著取消。TS 裡要達到同樣效果得自己管 `AbortSignal`（ioredis 指令本身不吃 signal）。
+- **一個 `*redis.Client` 全程共用就好**。它內建連線池、可以安全地被多個 goroutine 同時使用；不要每個請求 `NewClient` 一次。這和 Node 裡「建一個 ioredis 實例到處 import」的習慣其實一樣，只是背後從「一條連線」變成「一組連線」。
+- **回傳值有型別，少做轉換**。ioredis 的 `zrevrange(..., "WITHSCORES")` 回傳扁平的字串陣列，要自己兩兩配對再 `Number()`；go-redis 直接給 `[]redis.Z{Score, Member}`、`Incr` 直接給 `int64`。
+
 ## 常見問題 FAQ
 
 ### Q: 快取和資料庫的資料不一致怎麼辦？
@@ -265,4 +328,4 @@ if err == redis.Nil {
 
 ## 下一課預告
 
-**第二十一課：結構化日誌（Structured Logging）** —— 學習用 `zap` 取代 `fmt.Println`，輸出帶有 trace ID、level、caller 的 JSON 格式日誌，讓線上問題排查更容易。
+**第二十七課：WebSocket 即時通訊** —— 學習用 `gorilla/websocket` 實作聊天室：把 HTTP 連線升級成長連線，用 Hub 模式管理所有連線並即時廣播訊息。

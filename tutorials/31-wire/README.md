@@ -2,6 +2,8 @@
 
 > **一句話總結**：Wire 讓你只需要描述「這個元件需要什麼」，它自動生成組裝程式碼，讓大型專案的 DI 不再是惡夢。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -412,6 +414,83 @@ func InitializeApp(cfg *config.Config, tracer trace.Tracer) (*App, func(), error
 ```
 
 注意 `wire.Struct(new(App), "*")` 的用法：Wire 會自動把 App struct 的每個欄位都填入對應型別的 Provider 結果。
+
+---
+
+## 對照 TypeScript
+
+| 概念 | TypeScript（NestJS / InversifyJS / tsyringe） | Go（Wire） |
+|------|-----------|-----|
+| 宣告「可被注入」 | `@Injectable()` / `@injectable()` 裝飾器 | 不用宣告，**任何函式**都能當 Provider |
+| 依賴資訊從哪來 | `emitDecoratorMetadata` + `reflect-metadata`，**執行期**讀建構子參數型別 | `wire gen` **靜態分析**函式簽名 |
+| 綁定介面 | interface 執行期不存在，要用 token：`{ provide: TOKEN, useClass }`、`container.bind(TYPES.Repo).to(Impl)` | `wire.Bind(new(UserRepository), new(*postgresUserRepo))` |
+| 分組 | Nest `@Module`、Inversify `ContainerModule` | `wire.NewSet(...)`（ProviderSet） |
+| 取得根物件 | `container.resolve(App)` / `NestFactory.create(AppModule)` | 呼叫產生的 `InitializeApp()` |
+| 少一個依賴 | 啟動或第一次 `resolve` 時**丟例外** | `wire gen` / 編譯時**直接報錯** |
+| 循環依賴 | Nest 可用 `forwardRef()` 繞過 | 不允許，`wire gen` 報 `cycle` |
+| 生命週期 | singleton / transient / request scope | 沒有 scope：每呼叫一次 Injector，每個 Provider 只執行一次 |
+| 清理資源 | `onModuleDestroy()` / `beforeApplicationShutdown()` | Provider 回傳 `func()`，Wire 自動串成 `cleanup` |
+| 執行期開銷 | 容器 + 反射 | **零**（產生的就是普通函式呼叫） |
+
+```ts
+// TS（tsyringe）：執行期容器，靠裝飾器 + reflect-metadata 讀建構子型別
+import "reflect-metadata";
+import { container, inject, injectable } from "tsyringe";
+
+@injectable()
+class PostUsecase {
+  // 依賴 interface 時要用 token，因為 interface 在執行期不存在
+  constructor(@inject("PostRepo") private repo: PostRepo, private logger: Logger) {}
+}
+
+container.registerSingleton(Config);
+container.register<PostRepo>("PostRepo", { useClass: SqlitePostRepo });
+
+// 執行期才解析整張依賴圖；忘了註冊 "PostRepo" → 這一行丟例外
+const app = container.resolve(App);
+```
+
+```go
+// Go（Wire）
+// wire.go —— 只給 wire gen 看，不會被編進程式
+//go:build wireinject
+
+func InitializeApp() (*App, error) {
+	wire.Build(
+		ProvideConfig,
+		ProvideDatabase,
+		ProvideLogger,
+		ProvideSqlitePostRepo,
+		wire.Bind(new(PostRepo), new(*SqlitePostRepo)), // 介面 → 實作，不需要字串 token
+		ProvidePostUsecase,
+		ProvideApp,
+	)
+	return nil, nil
+}
+
+// wire_gen.go —— wire gen 產生、要 commit 進 git 的普通程式碼
+func InitializeApp() (*App, error) {
+	config := ProvideConfig()
+	database, err := ProvideDatabase(config)
+	if err != nil {
+		return nil, err
+	}
+	logger, err := ProvideLogger(config)
+	if err != nil {
+		return nil, err
+	}
+	repo := ProvideSqlitePostRepo(database, logger)
+	usecase := ProvidePostUsecase(repo, logger)
+	return ProvideApp(config, usecase), nil
+}
+```
+
+**心智轉換**：
+
+- **沒有容器，只有「產生出來的程式碼」**。TS 的 DI 容器在執行期活著，`resolve()` 時才組裝；Wire 只在開發時跑一次，產出 `wire_gen.go` 之後就退場了，執行期根本沒有 Wire。你可以直接打開 `wire_gen.go` 設中斷點一步一步看。
+- **不需要裝飾器，也不需要 `reflect-metadata`**。TS 要開 `experimentalDecorators` / `emitDecoratorMetadata` 才能讓容器知道建構子要什麼；Go 的 Provider 就是普通函式，參數列表本身就是依賴宣告。
+- **錯誤提前到產生 / 編譯階段**。tsyringe / Inversify 少註冊一個 token，要到 `resolve` 才丟例外；Wire 在 `wire gen` 就會說「no provider found for X」，循環依賴也一樣。
+- **沒有 request scope 的概念**。Nest 的 `Scope.REQUEST` 會替每個請求建新實例；Wire 每次呼叫 Injector 時每個 Provider 只跑一次，通常在啟動時呼叫一次。每個請求不同的資料（user、trace ID）在 Go 是透過 `context.Context` 傳，而不是靠 DI 容器。
 
 ---
 

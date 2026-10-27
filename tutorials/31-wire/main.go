@@ -2,7 +2,7 @@
 // 第三十一課：Wire 依賴注入框架
 // ==========================================================================
 //
-// 第二十四課學了手動依賴注入（DI）：
+// 第二十九課學了手動依賴注入（DI）：
 //   db → repo → usecase → handler → router
 //   在 main() 裡一行一行手動 new
 //
@@ -27,7 +27,7 @@
 //   2. 再寫 wire_gen.go（模擬 Wire 生成的程式碼），讓你看到輸出結果
 //   3. main.go 示範如何使用生成的程式碼
 //
-// 執行方式：go run ./tutorials/28-wire
+// 執行方式：go run ./tutorials/31-wire
 // ==========================================================================
 
 package main // 宣告這是 main 套件
@@ -60,6 +60,9 @@ type Config struct {
 
 // ProvideConfig 建立 Config（Wire Provider）
 // Wire 看到這個函式，就知道「要建立 Config，只需要呼叫 ProvideConfig()」
+// TS: container.registerSingleton(Config) 或 Nest 的 { provide: Config, useValue: {...} }。
+//
+//	差別：Go 不用註冊到任何容器，Provider 就是一個普通函式。
 func ProvideConfig() *Config {
 	return &Config{
 		Port:    8080,
@@ -82,6 +85,9 @@ type PostModel struct {
 
 // ProvideDatabase 建立資料庫連線（Wire Provider）
 // 注意：接收 *Config 作為參數 → Wire 知道需要先建立 Config
+// TS: Nest 的 { provide: "DB", useFactory: async (cfg: Config) => connect(cfg), inject: [Config] }。
+//
+//	差別：Go 的依賴直接寫在參數列，不用另外列 inject: [...]；回傳 error 時 Wire 自動產生 if err != nil。
 func ProvideDatabase(cfg *Config) (*Database, error) {
 	db, err := gorm.Open(
 		sqlite.Open(cfg.DBPath),
@@ -124,6 +130,9 @@ type PostRepository struct {
 
 // ProvidePostRepository 建立 PostRepository（Wire Provider）
 // 接收 *Database 和 *Logger → Wire 知道需要先建立這兩個
+// TS: @injectable() class PostRepository { constructor(private db: Database, private logger: Logger) {} }。
+//
+//	差別：TS 靠 reflect-metadata 在執行期讀建構子型別；Wire 在產生程式碼時就靜態分析函式簽名。
 func ProvidePostRepository(db *Database, log *Logger) *PostRepository {
 	return &PostRepository{db: db, logger: log}
 }
@@ -197,6 +206,7 @@ func (h *PostHandler) HandleList() []*PostModel {
 }
 
 // App 整個應用程式（所有元件的集合）
+// TS: 相當於 container.resolve(App) 拿到的根物件，或 NestFactory.create(AppModule) 建出來的 app
 type App struct {
 	Config  *Config      // 設定
 	DB      *Database    // 資料庫
@@ -243,8 +253,11 @@ func ProvideApp(cfg *Config, db *Database, log *Logger, handler *PostHandler) *A
 //       return nil, nil  // Wire 會替換掉這個，不需要實際實作
 //   }
 //
-// 然後執行：wire gen ./tutorials/28-wire/
+// 然後執行：wire gen ./tutorials/31-wire/
 // Wire 會生成 wire_gen.go，包含正確的初始化程式碼
+//
+// TS: wire.Build(...) 的角色像 Nest 的 @Module({ providers: [...] }) 或 Inversify 的 container.bind(...) 一串。
+//     差別：TS 容器在「執行期」解析依賴圖；Wire 在「開發時」解析，執行期根本沒有 Wire 存在。
 
 // ==========================================================================
 // 3. wire_gen.go — Wire 生成的程式碼（手動模擬）
@@ -256,6 +269,7 @@ func ProvideApp(cfg *Config, db *Database, log *Logger, handler *PostHandler) *A
 func InitializeApp() (*App, error) {
 	// Wire 分析依賴關係，自動生成這個順序的初始化程式碼：
 
+	// TS: 這段就是 container.resolve(App) 在執行期「暗中」做的事，只是 Go 把它寫成看得到、能下中斷點的程式碼
 	// 1. 沒有依賴的先初始化
 	config := ProvideConfig() // Config 不依賴任何東西
 
@@ -264,6 +278,7 @@ func InitializeApp() (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize Database: %w", err)
 	}
+	// TS: 像 singleton scope——同一個 config 被 Database 和 Logger 共用；但 Wire 沒有 transient / request scope
 	log, err := ProvideLogger(config) // Logger 依賴 Config
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize Logger: %w", err)
@@ -303,6 +318,8 @@ func InitializeApp() (*App, error) {
 //
 // 當 Provider 很多時，可以用 wire.NewSet 打包：
 //
+// TS: ProviderSet 約等於 Nest 的子 @Module 或 Inversify 的 new ContainerModule((bind) => {...})
+//
 //   var InfraSet = wire.NewSet(
 //       ProvideDatabase,
 //       ProvideLogger,
@@ -334,12 +351,13 @@ func InitializeApp() (*App, error) {
 
 func main() { // 程式進入點
 	fmt.Println("==========================================")
-	fmt.Println(" 第二十八課：Wire 依賴注入框架")
+	fmt.Println(" 第三十一課：Wire 依賴注入框架")
 	fmt.Println("==========================================")
 
 	// ──── 用 Wire 生成的 InitializeApp 一行建立整個應用程式 ────
 	start := time.Now()
 
+	// TS: const app = container.resolve(App)；少註冊依賴會在這裡才丟例外。Wire 版少依賴根本產生不出這個函式
 	app, err := InitializeApp() // 一行搞定所有初始化！
 	if err != nil {
 		log.Fatalf("初始化失敗: %v", err)

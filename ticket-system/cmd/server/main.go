@@ -4,23 +4,24 @@
 //
 //	Message Queue、Circuit Breaker、OpenTelemetry、CQRS
 //
-// === 第 40 課新增的可靠性模式 ===
-//
-// 本專案新增了三個保障分散式系統可靠性的核心模式：
+// === 第 40 課的可靠性模式（已接進搶票流程）===
 //
 //  1. WAL (Write-Ahead Log) — internal/wal/
-//     在執行 Redis 扣庫存之前，先將操作寫入 WAL。
-//     如果 Redis 崩潰，重啟後可透過 WAL 的 Recover() 重播未完成的操作。
-//     整合位置：TicketUsecase.GrabTicket() 的庫存扣減流程
+//     搶票時先寫一筆 pending 記錄到 ticket.wal，付款處理完才 Commit / Fail。
+//     程式崩潰重啟時，RecoverFromWAL() 會把卡在半路的訂單取消，票回到庫存。
+//     整合位置：TicketUsecase.GrabTicket()、TicketUsecase.CompletePayment()、本檔 main()
 //
 //  2. Saga 補償模式 — internal/saga/
-//     將搶票流程拆為多個步驟（扣庫存 → 建訂單 → 發送 MQ），
+//     搶票流程拆為「扣庫存 → 建訂單 → 送付款佇列」，
 //     任何一步失敗都會自動反向補償已完成的步驟。
-//     整合位置：TicketUsecase.GrabTicket() 可重構為 Saga 編排
+//     整合位置：TicketUsecase.GrabTicket()
 //
 //  3. Idempotency 冪等性 — internal/idempotency/
-//     防止 MQ 重複投遞導致同一筆訂單被處理多次（例如重複扣款）。
-//     整合位置：PaymentWorker 消費 "order.created" 訊息時先檢查冪等性
+//     (a) 每人每場限一筆：同一人連點兩下，第二下回 409
+//     (b) 付款 Worker 收到重複的 MQ 訊息時跳過，不會扣兩次款
+//     整合位置：TicketUsecase.GrabTicket()、PaymentWorker.processOrder()
+//
+// 付款失敗時，CompletePayment() 會把票加回庫存，並讓使用者可以重搶。
 //
 // 啟動方式：
 //  1. 先啟動 Redis：docker run -p 6379:6379 redis:7-alpine
@@ -54,11 +55,13 @@ func main() {
 	logger.Init(cfg.Log.Level, cfg.Log.Format)
 	slog.Info("搶票系統啟動中", "port", cfg.Server.Port)
 
-	// === 2. OpenTelemetry 追蹤（第 35 課）===
+	// === 2. OpenTelemetry 追蹤（第 37 課）===
+	// TS: const sdk = new NodeSDK({ ... }); sdk.start(); process.on("SIGTERM", () => sdk.shutdown())。差別：Go 用 defer 保證 main 結束前一定呼叫 shutdown，不用另外掛事件。
 	tracer, tracerShutdown := telemetry.InitTracer("ticket-system")
 	defer tracerShutdown()
 
-	// === 3. Wire DI：一行建立所有依賴（第 28 課）===
+	// === 3. Wire DI：一行建立所有依賴（第 31 課）===
+	// TS: const app = await NestFactory.create(AppModule)（或 InversifyJS / tsyringe 容器）。差別：Wire 在「編譯前」產生 wire_gen.go，就是一串普通的 New 呼叫，執行期沒有反射容器；cleanup 對應 onModuleDestroy。
 	app, cleanup, err := di.InitializeApp(cfg, tracer)
 	if err != nil {
 		slog.Error("應用程式初始化失敗", "error", err)
@@ -66,39 +69,27 @@ func main() {
 	}
 	defer cleanup()
 
-	// === 4. 啟動背景 Worker（第 19 課 Goroutine）===
+	// === 4. 啟動背景 Worker（第 25 課 Goroutine）===
+	// TS: const ac = new AbortController()；把 ac.signal 傳給背景工作。差別：ctx 是 Go 慣例的第一個參數，cancel() 一呼叫，所有拿到這個 ctx 的 goroutine 都會從 <-ctx.Done() 收到通知。
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// TS: new Worker("order.created", processor, { concurrency: 3 })（BullMQ）。差別：這裡的 worker 是同一個 process 裡的 goroutine，不是另一個 Node process 或 Redis 上的佇列。
 	app.PaymentWorker.Start(ctx)
 	app.StockBroadcaster.Start(ctx)
 
-	// --- 第 40 課：可靠性模式的整合點 ---
-	//
-	// WAL 整合：在此初始化 WAL，並在啟動時呼叫 Recover() 重播未完成的操作
-	//   walLog := wal.New()
-	//   for _, entry := range walLog.Recover() {
-	//       replayOperation(entry) // 根據 entry.Operation 重新執行
-	//   }
-	//
-	// Saga 整合：在 TicketUsecase.GrabTicket() 中將流程改為 Saga 編排
-	//   s := saga.New("搶票交易")
-	//   s.AddStep("扣除庫存", deductStock, restoreStock)
-	//   s.AddStep("建立訂單", createOrder, deleteOrder)
-	//   s.AddStep("發送付款", publishPayment, cancelPayment)
-	//   result, err := s.Run(ctx)
-	//
-	// Idempotency 整合：在 PaymentWorker 中加入冪等性檢查
-	//   idempStore := idempotency.NewStore()
-	//   // Worker 收到訊息時：
-	//   if idempStore.Check(orderKey) { return } // 已處理過，跳過
-	//   processPayment(order)
-	//   idempStore.MarkWithTTL(orderKey, 5*time.Minute)
+	// === 5. WAL 恢復（第 40 課）===
+	// 上次如果在搶票途中崩潰，把那些做到一半的訂單取消。
+	// 必須在 seedEvents 之前：seedEvents 會依 DB 重算庫存，被取消的票自然回到庫存。
+	if err := app.TicketUsecase.RecoverFromWAL(); err != nil {
+		slog.Error("WAL 恢復失敗", "error", err)
+		os.Exit(1)
+	}
 
-	// === 5. 填入示範活動 ===
+	// === 6. 填入示範活動 ===
 	seedEvents(app.DB, app.TicketUsecase)
 
-	// === 6. 路由 ===
+	// === 7. 路由 ===
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery())
@@ -115,7 +106,7 @@ func main() {
 		v1.GET("/users/:user_id/orders", app.TicketHandler.GetUserOrders)
 	}
 
-	// === 7. 啟動伺服器 + Graceful Shutdown ===
+	// === 8. 啟動伺服器 + Graceful Shutdown ===
 	printBanner(cfg.Server.Port)
 
 	srv := &http.Server{Addr: ":" + cfg.Server.Port, Handler: r}
@@ -143,6 +134,7 @@ func main() {
 	cancel()
 
 	// 3. 等待 worker 處理完當前正在處理的訂單
+	// TS: await worker.close()（BullMQ 會等進行中的 job 跑完）。差別：Go 用 sync.WaitGroup 自己數「還有幾個 goroutine 沒結束」，Wait() 會阻塞到歸零。
 	app.PaymentWorker.Wait()
 
 	// 4. 最後關閉 broker（此時所有 worker 都已停止，不會 send on closed channel）
@@ -159,8 +151,11 @@ func seedEvents(db *gorm.DB, uc *usecase.TicketUsecase) {
 		var events []domain.Event
 		db.Find(&events)
 		for _, e := range events {
+			// 已售出 = pending + paid 訂單的「張數」總和（cancelled、failed 的票已歸還）
 			var sold int64
-			db.Model(&domain.Order{}).Where("event_id = ? AND status != ?", e.ID, domain.OrderCancelled).Count(&sold)
+			db.Model(&domain.Order{}).
+				Where("event_id = ? AND status IN ?", e.ID, []domain.OrderStatus{domain.OrderPending, domain.OrderPaid}).
+				Select("COALESCE(SUM(quantity), 0)").Scan(&sold)
 			remaining := e.TotalTickets - int(sold)
 			uc.InitStock(context.Background(), e.ID, remaining)
 		}

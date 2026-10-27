@@ -2,6 +2,8 @@
 
 > **一句話總結**：函式就是「把程式碼包裝起來，取個名字，需要時隨時呼叫」。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -220,6 +222,75 @@ func Recovery() gin.HandlerFunc {
 | `strings.Split(s, sep)` | 切割字串 | `"a,b,c", ","` → `["a","b","c"]` |
 | `strings.Join(arr, sep)` | 合併字串 | `["a","b"], "-"` → `"a-b"` |
 | `strings.TrimSpace(s)` | 去掉前後空白 | `" hello "` → `"hello"` |
+
+## 對照 TypeScript
+
+| 概念 | TypeScript | Go |
+|------|-----------|-----|
+| 宣告函式 | `function add(a: number, b: number): number` | `func add(a, b int) int` |
+| 匿名函式 | `(x: number) => x * 2` | `func(x int) int { return x * 2 }`（沒有箭頭函式） |
+| 回傳多個值 | 回傳陣列/物件再解構：`const [q, err] = f()` | 語言內建：`q, err := f()` |
+| 錯誤處理 | `throw` + `try/catch` | 回傳 `error`，呼叫端 `if err != nil` |
+| 可變參數 | `function sum(...nums: number[])` | `func sum(nums ...int)` |
+| 展開傳入 | `sum(...arr)` | `sum(arr...)`（`...` 放在**後面**） |
+| 函式型別 | `type Handler = (req: string) => void` | `type Handler func(req string)` |
+| 預設參數 / 可選參數 | `function f(x = 1, y?: string)` | **沒有**，要用多個函式或 options struct |
+| 函式多載 | 有（overload signatures） | **沒有**，同一個套件裡名字不能重複 |
+| 閉包 | 有 | 有，行為相同 |
+| 結束時一定要做 | `try { ... } finally { ... }` | `defer ...` |
+
+```ts
+// TS：用 throw 表示錯誤，呼叫端可以「忘記」try/catch
+function divide(a: number, b: number): number {
+  if (b === 0) throw new Error("除數不能為零");
+  return a / b;
+}
+
+function makeCounter() {
+  let count = 0;
+  return () => ++count;
+}
+
+try {
+  console.log(divide(10, 0));
+} catch (e) {
+  console.log("錯誤:", (e as Error).message);
+} finally {
+  console.log("收尾");
+}
+```
+
+```go
+// Go：error 是回傳值的一部分，簽名上看得到
+func divide(a, b float64) (float64, error) {
+	if b == 0 {
+		return 0, errors.New("除數不能為零")
+	}
+	return a / b, nil
+}
+
+func makeCounter() func() int {
+	count := 0
+	return func() int { count++; return count }
+}
+
+func main() {
+	defer fmt.Println("收尾") // 像 finally，但寫在一開始
+	result, err := divide(10, 0)
+	if err != nil {
+		fmt.Println("錯誤:", err)
+		return
+	}
+	fmt.Println(result)
+}
+```
+
+**心智轉換**：
+
+- **錯誤寫在簽名上**。TS 的函式簽名看不出會不會 `throw`；Go 的 `(float64, error)` 一眼就知道「這個會失敗，你要處理」。
+- **沒有箭頭函式、沒有預設參數、沒有多載**。`arr.map(x => x * 2)` 在 Go 要寫完整的 `func(x int) int { return x * 2 }`，而且標準庫沒有陣列版的 `map/filter`（`slices` 套件有排序、搜尋，但沒有 Map/Filter），大多還是寫 `for` 迴圈。
+- **`defer` 不是 `finally` 的翻版**。`defer` 是「登記」在函式結束時執行，綁的是**整個函式**而不是某個區塊；在迴圈裡 `defer` 會一直累積到函式結束才執行。
+- **展開運算子方向相反**：TS 是 `...arr`，Go 是 `arr...`，而且 Go 只能展開到可變參數的位置。
 
 ## 常見問題
 

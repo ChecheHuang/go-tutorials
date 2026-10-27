@@ -12,7 +12,7 @@
 //   4. Outbox Pattern — 確保 DB 寫入和訊息發送的一致性
 //
 // 執行方式：
-//   go run ./tutorials/38-failure-modeling/
+//   go run ./tutorials/40-failure-modeling/
 // ==========================================================================
 
 package main
@@ -43,6 +43,9 @@ type WALEntry struct {
 }
 
 // WAL Write-Ahead Log 實作（生產環境用 DB 或 Kafka）
+// TS: Node 寫成 class WAL { private entries: WALEntry[] = [] } 就好，單執行緒不用鎖；
+//
+//	Go 的方法可能被多個 goroutine 同時呼叫，所以要配一把 sync.Mutex。
 type WAL struct {
 	mu      sync.Mutex
 	entries []WALEntry
@@ -93,6 +96,9 @@ func (w *WAL) GetPending() []WALEntry {
 // 解法：每個步驟都有對應的「補償動作」
 
 // SagaStep 定義 Saga 的一個步驟
+// TS: { name: string; execute: (signal: AbortSignal) => Promise<void>; compensate: ... }。
+//
+//	ctx 對應 AbortSignal，回傳 error 對應 Promise reject。
 type SagaStep struct {
 	Name       string
 	Execute    func(ctx context.Context) error // 正向操作
@@ -118,6 +124,7 @@ func (s *Saga) Run(ctx context.Context) error {
 	for i, step := range s.steps {
 		slog.Info("[Saga] 執行步驟", "step", step.Name, "index", i)
 
+		// TS: try { await step.execute(signal) } catch (err) { await compensate(); throw ... }。Go 用 if err != nil 取代 try/catch
 		if err := step.Execute(ctx); err != nil {
 			slog.Error("[Saga] 步驟失敗，開始補償", "step", step.Name, "error", err)
 			s.compensate(ctx)
@@ -135,6 +142,7 @@ func (s *Saga) Run(ctx context.Context) error {
 // compensate 反向補償已完成的步驟
 func (s *Saga) compensate(ctx context.Context) {
 	// 反向執行補償（後完成的先補償）
+	// TS: for (const s of [...completed].reverse()) await s.compensate(signal)。Go 沒有 reverse 迭代語法，用倒數的 for
 	for i := len(s.completed) - 1; i >= 0; i-- {
 		idx := s.completed[i]
 		step := s.steps[idx]
@@ -164,6 +172,7 @@ func NewIdempotencyStore() *IdempotencyStore {
 
 // TryExecute 嘗試執行操作，如果已經執行過則跳過
 func (s *IdempotencyStore) TryExecute(key string, fn func() error) error {
+	// TS: 單一 Node process 用 Set<string> 就能「先查再設」；跨 Pod 時兩邊都要改用 Redis SET key 1 NX EX ttl（原子操作）
 	s.mu.Lock()
 	if s.keys[key] {
 		s.mu.Unlock()
@@ -206,6 +215,8 @@ func (p *OutboxPublisher) SaveWithMessage(orderID, topic, payload string) {
 	defer p.mu.Unlock()
 
 	// 真實環境：在同一個 DB transaction 中 INSERT order + INSERT outbox
+	// TS: await prisma.$transaction([prisma.order.create(...), prisma.outbox.create(...)])；
+	//     Go 是 tx, _ := db.BeginTx(ctx, nil) → 兩個 INSERT → tx.Commit()。模式完全相同
 	p.entries = append(p.entries, OutboxEntry{
 		ID:      orderID,
 		Topic:   topic,
@@ -216,6 +227,7 @@ func (p *OutboxPublisher) SaveWithMessage(orderID, topic, payload string) {
 
 // PublishPending 背景程式定期發送未發布的訊息
 func (p *OutboxPublisher) PublishPending() {
+	// TS: 通常是 setInterval 輪詢或 BullMQ repeatable job；Go 常用 time.NewTicker 搭配一個背景 goroutine
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -235,7 +247,7 @@ func (p *OutboxPublisher) PublishPending() {
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
 
-	ctx := context.Background()
+	ctx := context.Background() // TS: 最接近「一個永遠不會 abort 的 AbortSignal」；要逾時就用 context.WithTimeout（≈ AbortSignal.timeout(ms)）
 
 	fmt.Println("╔══════════════════════════════════════════════════════════╗")
 	fmt.Println("║      第 38 課：分散式系統容錯（Failure Modeling）        ║")

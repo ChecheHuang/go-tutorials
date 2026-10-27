@@ -37,7 +37,7 @@
 //
 //   真實專案請參考 README 的 protoc 安裝指引
 //
-// 執行方式：go run ./tutorials/27-grpc
+// 執行方式：go run ./tutorials/30-grpc
 // ==========================================================================
 
 package main // 宣告這是 main 套件
@@ -82,6 +82,9 @@ func init() {
 // ==========================================================================
 
 // Article 文章訊息
+// TS: ts-proto 會從 .proto 產生 export interface Article { id: number; title: string; ... }。
+//
+//	差別：ts-proto 預設把 uint64 轉成 number（超過 2^53 會出錯）；Go 的 uint64 是精確的。
 type Article struct {
 	ID       uint64 `json:"id"`
 	Title    string `json:"title"`
@@ -119,6 +122,9 @@ type CreateArticleRequest struct {
 // ==========================================================================
 
 // ArticleServiceServer gRPC 伺服器端介面
+// TS: ts-proto 產生 interface ArticleServiceServer { getArticle: handleUnaryCall<GetArticleRequest, Article> }。
+//
+//	差別：TS 版是 (call, callback) 回呼；Go 版是一般函式，直接 return (結果, error)。
 type ArticleServiceServer interface {
 	GetArticle(ctx context.Context, req *GetArticleRequest) (*Article, error)
 	ListArticles(ctx context.Context, req *ListArticlesRequest) (*ListArticlesResponse, error)
@@ -160,6 +166,7 @@ func (s *articleService) GetArticle(ctx context.Context, req *GetArticleRequest)
 	}
 
 	if req.ID == 0 {
+		// TS: callback({ code: status.INVALID_ARGUMENT, details: "ID 不能為 0" })
 		// gRPC 錯誤：用 status.Error 而不是 fmt.Errorf
 		return nil, status.Error(codes.InvalidArgument, "ID 不能為 0")
 	}
@@ -217,6 +224,8 @@ func (s *articleService) CreateArticle(ctx context.Context, req *CreateArticleRe
 		Status:   "draft",
 		AuthorID: req.AuthorID,
 	}
+	// TS: Node 單執行緒，handler 裡直接改共用 Map 沒問題。
+	//     Go 的 gRPC server 會「同時」跑多個請求，正式環境這裡的 map 要用 sync.Mutex 保護
 	s.articles[article.ID] = article
 	s.nextID++
 
@@ -227,6 +236,7 @@ func (s *articleService) CreateArticle(ctx context.Context, req *CreateArticleRe
 // 4. gRPC 服務描述符（通常由 protoc 生成）
 // ==========================================================================
 
+// TS: 對應 ts-proto 產生的 export const ArticleServiceService = { getArticle: { path, requestSerialize, ... } }
 var articleServiceDesc = grpc.ServiceDesc{
 	ServiceName: "article.ArticleService",
 	HandlerType: (*ArticleServiceServer)(nil),
@@ -295,12 +305,15 @@ var articleServiceDesc = grpc.ServiceDesc{
 //   可以用來：日誌記錄、認證、超時控制、重試、監控等
 
 // loggingInterceptor 記錄所有 gRPC 呼叫
+// TS: grpc-js 1.10+ 才支援 new Server({ interceptors: [...] })，介面也不同；NestJS 的 gRPC 通常改用 Interceptor 類別。
+//
+//	差別：Go 的 interceptor 就是一個普通函式，呼叫 handler(ctx, req) 就是「交給下一棒」。
 func loggingInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 	start := time.Now()
 
 	// 從 metadata 取得 request-id（類似 HTTP header）
 	requestID := "unknown"
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
+	if md, ok := metadata.FromIncomingContext(ctx); ok { // TS: call.metadata.get("request-id")（Go 是從 ctx 取出來）
 		if ids := md.Get("request-id"); len(ids) > 0 {
 			requestID = ids[0]
 		}
@@ -357,7 +370,7 @@ func chainInterceptors(interceptors ...grpc.UnaryServerInterceptor) grpc.UnarySe
 
 func main() { // 程式進入點
 	fmt.Println("==========================================")
-	fmt.Println(" 第二十七課：gRPC 基礎")
+	fmt.Println(" 第三十課：gRPC 基礎")
 	fmt.Println("==========================================")
 
 	// ──── 啟動 gRPC Server ────
@@ -445,6 +458,8 @@ func main() { // 程式進入點
 	}
 
 	// 帶上 token → 成功
+	// TS: const md = new Metadata(); md.set("authorization", "Bearer valid-token"); client.createArticle(req, md, cb)。
+	//     差別：Go 把 metadata 塞進 context，而不是另外一個參數
 	ctxWithToken := metadata.AppendToOutgoingContext(ctx,
 		"authorization", "Bearer valid-token",
 		"request-id", "req-demo-001",
@@ -460,6 +475,7 @@ func main() { // 程式進入點
 
 	// 6. 超時示範
 	fmt.Println("\n【4. Context 超時控制】")
+	// TS: client.getArticle(req, md, { deadline: Date.now() + 1 }, cb)。Go 的 ctx 傳給下游呼叫時，期限會自動一路帶下去
 	ctxTimeout, cancel := context.WithTimeout(ctx, 1*time.Millisecond) // 1ms 超時（故意太短）
 	defer cancel()
 	err = conn.Invoke(ctxTimeout, "/article.ArticleService/GetArticle", &GetArticleRequest{ID: 1}, &Article{})

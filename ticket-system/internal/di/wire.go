@@ -17,6 +17,8 @@ func InitializeApp(cfg *config.Config, tracer trace.Tracer) (*App, func(), error
 	wire.Build(
 		ProvideDB,
 		ProvideStockStore,
+		ProvideWAL,
+		ProvideIdempotencyStore,
 		ProvideBroker,
 		ProvideHub,
 		ProvideGRPC,

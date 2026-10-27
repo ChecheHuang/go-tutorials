@@ -52,7 +52,7 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: true
 
-      # SQLite 需要 CGO
+      # go test -race 的 race detector 需要 CGO（SQLite 驅動本身是純 Go，不需要）
       - name: 安裝 CGO 依賴
         run: sudo apt-get update && sudo apt-get install -y gcc
 

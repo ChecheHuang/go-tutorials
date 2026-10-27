@@ -2,6 +2,8 @@
 
 > **一句話總結**：熔斷器就像家裡的保險絲——當電流異常時自動斷電，避免整棟房子燒起來。
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 ## 適合哪個階段的工程師？
 
 | 階段 | 說明 |
@@ -425,6 +427,61 @@ func (b *Bulkhead) Execute(fn func() error) error {
 
 ---
 
+## 對照 TypeScript
+
+Node 最常用的熔斷器是 [`opossum`](https://github.com/nodeshift/opossum)，三個狀態（Closed / Open / Half-Open）和 gobreaker 一模一樣，差別在 API 風格：opossum 是「包一個 async 函式 + 事件」，gobreaker 是「`Execute(func)` + 回傳 error」。
+
+| 概念 | TypeScript（Node + opossum） | Go（gobreaker v2） |
+|------|-----------|-----|
+| 建立 | `new CircuitBreaker(asyncFn, options)` | `gobreaker.NewCircuitBreaker[T](settings)` |
+| 呼叫 | `await breaker.fire(args)` | `cb.Execute(func() (T, error) { ... })` |
+| 熔斷條件 | `errorThresholdPercentage: 50` + `volumeThreshold` | `ReadyToTrip: func(c Counts) bool { ... }`（自己寫判斷） |
+| Open → Half-Open | `resetTimeout: 30000` | `Timeout: 30 * time.Second` |
+| 呼叫逾時 | **內建** `timeout: 3000`（逾時算失敗） | **不內建**，要自己用 `context.WithTimeout` 傳進下游呼叫 |
+| Fallback | `breaker.fallback(() => cached)` | 自己檢查 `errors.Is(err, gobreaker.ErrOpenState)` 後回傳備案 |
+| 狀態變化 | `breaker.on('open' / 'halfOpen' / 'close', ...)` | `OnStateChange: func(name, from, to State)` |
+| Retry + Backoff | `p-retry`、`async-retry` | `cenkalti/backoff` 或手寫迴圈 + `time.Sleep` / `time.After` |
+| Bulkhead | `p-limit`、opossum 的 `capacity` 選項 | buffered channel 當 semaphore、`golang.org/x/sync/semaphore` |
+
+```ts
+// TS（opossum）
+import CircuitBreaker from 'opossum';
+
+const breaker = new CircuitBreaker(
+  (orderId: string) => fetch(`https://pay.example.com/charge/${orderId}`).then(r => r.json()),
+  { timeout: 3000, errorThresholdPercentage: 60, volumeThreshold: 5, resetTimeout: 30_000 },
+);
+breaker.fallback(() => ({ status: 'pending', message: '付款暫時不可用' }));
+breaker.on('open', () => console.warn('熔斷器開啟'));
+
+const result = await breaker.fire('ORD-001'); // Open 時直接走 fallback
+```
+
+```go
+// Go（gobreaker v2）
+cb := gobreaker.NewCircuitBreaker[PayResult](gobreaker.Settings{
+	Timeout: 30 * time.Second,
+	ReadyToTrip: func(c gobreaker.Counts) bool {
+		return c.Requests >= 5 && float64(c.TotalFailures)/float64(c.Requests) >= 0.6
+	},
+	OnStateChange: func(name string, from, to gobreaker.State) { log.Printf("%s: %s → %s", name, from, to) },
+})
+
+ctx, cancel := context.WithTimeout(ctx, 3*time.Second) // 逾時要自己加
+defer cancel()
+result, err := cb.Execute(func() (PayResult, error) { return pay.Charge(ctx, "ORD-001") })
+if errors.Is(err, gobreaker.ErrOpenState) {
+	result = PayResult{Status: "pending"} // fallback 也要自己寫
+}
+```
+
+**心智轉換**：
+
+- **概念跟語言無關**：三個狀態、快速失敗、fallback、和 retry / bulkhead 的分工，Node 和 Go 完全一樣。
+- **opossum 幫你做了逾時和 fallback，gobreaker 只管狀態機**。在 Go 一定要記得用 `context.WithTimeout` 包住下游呼叫，否則「很慢但沒失敗」的請求永遠不會被算成失敗。
+- **Node 的「被卡住」是 Promise 堆積，Go 是 goroutine 堆積**。兩邊的串聯失敗表現不同（Node 是 event loop 上掛滿等待中的 socket，Go 是 goroutine 數暴增），但熔斷器解決的方法一樣：Open 時根本不發出請求。
+- **錯誤判斷方式不同**：opossum 用事件和 fallback 處理拒絕；Go 用 `errors.Is(err, gobreaker.ErrOpenState)` 區分「熔斷器拒絕」和「下游真的失敗」，這個區分要自己寫。
+
 ## FAQ
 
 ### Q1：熔斷器和 Rate Limiter 的差別？
@@ -461,4 +518,4 @@ gobreaker 的狀態在記憶體中，Pod 重啟會重置為 Closed。這通常�
 
 ## 下一課預告
 
-**第四十課：分散式一致性** — CAP 定理實戰、Saga vs 2PC、最終一致性、Inventory Token。
+**第四十課：分散式系統容錯（Failure Modeling）** — WAL、Saga、Idempotency、Outbox 四大容錯模式，以及它們在搶票系統中如何協同運作。

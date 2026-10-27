@@ -105,3 +105,48 @@ func TestStore_CleanupStopsOnCancel(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	assert.False(t, store.Check("order:1"))
 }
+
+func TestStore_TryMark_OnlyOneWinner(t *testing.T) {
+	store, cancel := newTestStore(t)
+	defer cancel()
+
+	const goroutines = 100
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	winners := 0
+
+	for i := 0; i < goroutines; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if store.TryMark("grab:event:1:user:alice", 0) {
+				mu.Lock()
+				winners++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+
+	assert.Equal(t, 1, winners, "同一個 key 只能有一個人佔位成功")
+}
+
+func TestStore_TryMark_AfterUnmark(t *testing.T) {
+	store, cancel := newTestStore(t)
+	defer cancel()
+
+	assert.True(t, store.TryMark("k", 0))
+	assert.False(t, store.TryMark("k", 0))
+
+	store.Unmark("k")
+	assert.True(t, store.TryMark("k", 0), "Unmark 後應可再次佔位")
+}
+
+func TestStore_TryMark_ReplacesExpired(t *testing.T) {
+	store, cancel := newTestStore(t)
+	defer cancel()
+
+	assert.True(t, store.TryMark("k", 10*time.Millisecond))
+	time.Sleep(20 * time.Millisecond)
+	assert.True(t, store.TryMark("k", 0), "過期的 key 應可被重新佔位")
+}

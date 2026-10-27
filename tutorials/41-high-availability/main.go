@@ -13,7 +13,7 @@
 //   5. 6 層流量防線 — 讓 100 萬 QPS 變成 100 QPS
 //
 // 執行方式：
-//   go run ./tutorials/39-high-availability/
+//   go run ./tutorials/41-high-availability/
 // ==========================================================================
 
 package main
@@ -31,6 +31,9 @@ import (
 // ==========================================================================
 
 // ReplicatedStore 模擬主從複製的儲存
+// TS: Node 單執行緒，class 裡放 Map 就好不用鎖；Go 多 goroutine 同時讀寫，要 RWMutex（多讀單寫）。
+//
+//	跨機器的主從複製則跟語言無關，由 Redis / PostgreSQL 自己做。
 type ReplicatedStore struct {
 	mu       sync.RWMutex
 	primary  map[string]string
@@ -62,6 +65,7 @@ func (s *ReplicatedStore) Write(key, value string) {
 
 // ReadFromPrimary 從 primary 讀取
 func (s *ReplicatedStore) ReadFromPrimary(key string) (string, bool) {
+	// TS: 回傳 string | undefined；Go 慣例回傳 (值, ok) 兩個值，ok 告訴你 key 存不存在
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	v, ok := s.primary[key]
@@ -109,6 +113,9 @@ type ServiceNode struct {
 }
 
 // Sentinel 哨兵：監控節點健康，自動執行故障轉移
+// TS: 實務上不會自己寫，而是讓 client 接 Redis Sentinel——ioredis 是 new Redis({ sentinels, name: 'mymaster' })，
+//
+//	Go 是 redis.NewFailoverClient(&redis.FailoverOptions{...})，兩者都會自動找到新的 Primary。
 type Sentinel struct {
 	mu    sync.Mutex
 	nodes []*ServiceNode
@@ -185,6 +192,7 @@ func NewQueueLayer() *QueueLayer {
 }
 
 func (q *QueueLayer) Enqueue(item string) string {
+	// TS: 常見組合是 BullMQ（Redis）為主、pg-boss（PostgreSQL）為備，切換邏輯一樣要自己寫
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
@@ -208,7 +216,7 @@ func (q *QueueLayer) RecoverPrimary() {
 	defer q.mu.Unlock()
 	q.primaryHealthy = true
 	// 把 fallback 的資料搬回 primary
-	q.primaryQueue = append(q.primaryQueue, q.fallbackQueue...)
+	q.primaryQueue = append(q.primaryQueue, q.fallbackQueue...) // TS: primaryQueue.push(...fallbackQueue)
 	q.fallbackQueue = nil
 }
 
@@ -328,6 +336,7 @@ func main() {
 	fmt.Println("\n🛡️ Demo 4: 六層流量防線（100 萬 → 100 QPS）")
 	fmt.Println("─────────────────────────────────────────────")
 
+	// TS: 第 4 層在 Node 常用 express-rate-limit / rate-limiter-flexible；Go 常用 golang.org/x/time/rate。其他層在基礎設施，跟語言無關
 	layers := []TrafficLayer{
 		{Name: "1. CDN 靜態快取", PassRate: 0.3},
 		{Name: "2. WAF/Bot 過濾", PassRate: 0.5},
@@ -370,7 +379,7 @@ func main() {
 			fmt.Printf("    Sentinel %d：❌ 不同意\n", i+1)
 		}
 	}
-	quorum := 3/2 + 1
+	quorum := 3/2 + 1 // TS: 要寫 Math.floor(3 / 2) + 1；Go 的整數除法本來就會捨去小數
 	if votes >= quorum {
 		fmt.Printf("  結果：%d/%d 票，達到 quorum（%d），執行 failover\n", votes, 3, quorum)
 	} else {

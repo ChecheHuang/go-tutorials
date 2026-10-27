@@ -21,7 +21,7 @@
 //   Histogram → 分布統計（回應時間分布到各 bucket）
 //   Summary   → 百分位數（p50, p95, p99 回應時間）
 //
-// 執行方式：go run ./tutorials/29-prometheus
+// 執行方式：go run ./tutorials/35-prometheus
 // 然後訪問：http://localhost:8080/metrics  ← 看 Prometheus 格式的數據
 //           http://localhost:8080/demo     ← 觸發一些請求示範
 // ==========================================================================
@@ -49,6 +49,9 @@ import (
 // httpRequestsTotal HTTP 請求計數器（Counter）
 // Counter 適合：請求次數、錯誤次數、處理的訊息數
 // Labels（標籤）讓你可以按維度過濾：method="GET", path="/api/posts", status="200"
+// TS: new Counter({ name: 'http_requests_total', help: '...', labelNames: ['method', 'path', 'status'] })（prom-client）。
+//
+//	差別：prom-client 在 new 的時候就自動註冊到預設 register；Go 要另外 MustRegister（見下方 init）。
 var httpRequestsTotal = prometheus.NewCounterVec(
 	prometheus.CounterOpts{
 		Name: "http_requests_total",    // Metric 名稱（慣例：小寫、底線分隔）
@@ -114,6 +117,8 @@ var cacheMisses = prometheus.NewCounter(prometheus.CounterOpts{
 // ==========================================================================
 
 func init() {
+	// TS: prom-client 不需要這步，但要自己呼叫 collectDefaultMetrics() 才有 Node runtime 指標。
+	//     Go 的預設 Registry 已內建 Go runtime（goroutine 數、GC）和 process 指標，不用另外開。
 	// 向 Prometheus 預設 Registry 註冊所有自訂 metrics
 	// 如果名稱重複，這裡會 panic（在啟動時就能發現錯誤）
 	prometheus.MustRegister(
@@ -136,13 +141,17 @@ func init() {
 
 // metricsMiddleware 自動收集 HTTP metrics 的中介層
 func metricsMiddleware(next http.HandlerFunc, path string) http.HandlerFunc {
+	// TS: Express 的 app.use((req, res, next) => { ...; res.on('finish', ...); next() })。
+	//     差別：Go 是「包一層函式」同步呼叫 next，next 回來就代表 handler 跑完，不用監聽 finish 事件。
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now() // 記錄開始時間
 
+		// TS: gauge.inc() / gauge.dec()，通常寫在 res.on('finish') 裡；Go 用 defer 保證一定會減回去
 		activeConnections.Inc()       // Gauge +1（新連線進來）
 		defer activeConnections.Dec() // Gauge -1（請求結束，defer 確保一定執行）
 
 		// 包裝 ResponseWriter 以攔截狀態碼
+		// TS: Node 直接讀 res.statusCode 就好；Go 的 ResponseWriter 不提供讀回狀態碼，只能自己包一層攔截
 		wrapped := &responseWriter{ResponseWriter: w, statusCode: http.StatusOK}
 
 		next(wrapped, r) // 執行實際的 handler
@@ -157,6 +166,7 @@ func metricsMiddleware(next http.HandlerFunc, path string) http.HandlerFunc {
 		).Inc()
 
 		// 記錄請求時間（Histogram）
+		// TS: const end = hist.startTimer({ method, path }); ... end()。Go 是手動算秒數再 Observe（也可用 prometheus.NewTimer）
 		httpRequestDuration.WithLabelValues(r.Method, path).Observe(duration)
 	}
 }
@@ -255,7 +265,7 @@ func demoHandler(w http.ResponseWriter, r *http.Request) {
 <html>
 <head><title>Prometheus 監控示範</title></head>
 <body>
-<h1>第二十九課：Prometheus 監控</h1>
+<h1>第三十五課：Prometheus 監控</h1>
 
 <h2>可用端點</h2>
 <ul>
@@ -375,6 +385,9 @@ func main() {
 	mux := http.NewServeMux()
 
 	// /metrics 端點：Prometheus Server 會定期來這裡抓取數據
+	// TS: app.get('/metrics', async (_, res) => res.end(await register.metrics()))。
+	//     差別：Node 用 cluster/PM2 開多個 worker 時每個 worker 各有一份 registry，要用 AggregatorRegistry 合併；
+	//     Go 是單一 process 跑全部 goroutine，一個 registry 就是完整數字。
 	mux.Handle("/metrics", promhttp.Handler())
 
 	// 業務 API（用 middleware 包裝，自動收集 metrics）

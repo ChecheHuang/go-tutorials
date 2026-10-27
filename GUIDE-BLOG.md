@@ -1,5 +1,7 @@
 # 部落格 API 從零建構指南
 
+> 🧸 想先用故事直覺理解整個專案？看 [STORY-BLOG.md](./STORY-BLOG.md)（小學生都懂的比喻版）。
+
 > 這份指南帶你理解部落格 API 是怎麼一步一步蓋起來的，每一步都對應具體的教學課程。
 > 不只告訴你「怎麼做」，更解釋「為什麼這樣設計」。
 
@@ -711,16 +713,15 @@ func Metrics() gin.HandlerFunc {
 # 多階段建置（Multi-stage Build）
 # 階段 1：編譯（使用完整的 Go 映像）
 FROM golang:1.23-alpine AS builder
-RUN apk add --no-cache gcc musl-dev  # SQLite 需要 CGO
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download                   # 利用 Docker 快取層
 COPY . .
-RUN CGO_ENABLED=1 go build -o /app/server ./cmd/server/
+RUN CGO_ENABLED=0 go build -o /app/server ./cmd/server/  # 純 Go SQLite，不需要 CGO
 
 # 階段 2：執行（使用最小化的 Alpine 映像）
 FROM alpine:3.19
-RUN apk add --no-cache ca-certificates sqlite-libs
+RUN apk add --no-cache ca-certificates
 COPY --from=builder /app/server .
 COPY --from=builder /app/config.yaml .
 ENV SERVER_MODE=release
@@ -878,6 +879,129 @@ volumes:
 | 第 28 課 | 資料庫進階 | `internal/repository/article_repository.go` | 交易、軟刪除、Preload |
 | 第 29 課 | Clean Arch 進階 | `cmd/server/main.go` | Graceful Shutdown、Health Check |
 | 第 35 課 | Prometheus | `internal/middleware/metrics.go` | Counter、Histogram、Gauge |
+
+---
+
+## 對照 TypeScript
+
+如果你寫過 **Express / NestJS + Prisma + zod + jsonwebtoken + bcrypt + swagger-jsdoc** 的後端，這張表幫你把每一層對上號：
+
+| 層 / 關注點 | TypeScript 專案 | 本專案（Go） |
+|------|-----------|-----|
+| 目錄結構 | NestJS：`src/articles/{articles.controller,articles.service,articles.module}.ts`（依功能切）；Express 常見 `routes/ controllers/ services/` | `internal/{domain,repository,usecase,handler}/`（依層切），`cmd/server/main.go` 是唯一入口 |
+| 存取限制 | 靠慣例或 ESLint 規則 | `internal/` 由**編譯器**保證外部 module 不能 import |
+| HTTP 框架 | Express `app.get()` / NestJS `@Get()` | Gin `r.GET()`，`v1.Group("/api/v1")` ≈ `express.Router()` |
+| 資料模型 | `schema.prisma` 的 `model Article {}` + 產生出來的型別 | `domain.Article` struct + `gorm:"..."` tag，struct 本身就是 schema |
+| ORM | Prisma `findMany({ include, skip, take })` | GORM `Preload().Offset().Limit().Find()` |
+| Migration | `prisma migrate dev`（產生 SQL 檔） | `db.AutoMigrate(...)`（啟動時依 struct 自動調整） |
+| 輸入驗證 | zod schema / class-validator 裝飾器 | `binding:"required,max=200"` tag + `c.ShouldBindJSON` |
+| 依賴注入 | NestJS `@Injectable()` + Module，執行期容器自動組裝 | `main.go` 手動 `NewXxx(...)` 一層層傳；沒有容器、沒有裝飾器 |
+| Repository 抽象 | `interface ArticleRepository` + `class ... implements` | `domain.ArticleRepository` 介面，**隱式實作**（不寫 implements） |
+| 錯誤處理 | `throw new NotFoundException()`，由 Exception Filter / error middleware 接住 | 回傳 `apperror.Wrap(apperror.ErrNotFound, ...)`，handler 用 `errors.Is` 對應狀態碼 |
+| 統一回應 | NestJS Interceptor 包 `{ code, message, data }` | `pkg/response` 的 `Success` / `Error` / `Paginated` 函式，handler 自己呼叫 |
+| 認證 | `jsonwebtoken` 的 `sign` / `verify` + Passport `JwtStrategy` / Guard | `golang-jwt/jwt/v5` + `middleware.JWTAuth`，用 `c.Set("user_id")` 傳下去 |
+| 密碼雜湊 | `bcrypt.hash(pw, 10)` / `bcrypt.compare`（async） | `bcrypt.GenerateFromPassword` / `CompareHashAndPassword`（同步） |
+| Middleware | `app.use((req, res, next) => ...)` | `func(c *gin.Context) { ...; c.Next() }`，中斷要 `c.Abort()` |
+| API 文件 | swagger-jsdoc 讀 JSDoc + swagger-ui-express | swaggo 讀 `// @Summary` 註解，`swag init` 產生 `docs/` |
+| 設定 | dotenv + `process.env` + zod 驗證 | Viper 讀 `config.yaml` + 環境變數 → 強型別 `config.Config` |
+| 單元測試 | Jest/Vitest + `jest.fn()` / `vi.mock()` 自動 mock 模組 | `go test` + testify，**手寫** mock struct 實作介面（見 `article_usecase_test.go`） |
+| HTTP 測試 | supertest `request(app).post(...)` | `httptest.NewRecorder()` + `router.ServeHTTP(w, req)`（見 `user_handler_test.go`） |
+
+### 「建立文章」一條龍：handler → usecase → repository
+
+```ts
+// TS：NestJS + Prisma + zod
+const CreateArticleSchema = z.object({
+  title: z.string().min(1).max(200),
+  content: z.string().min(1),
+});
+
+@Controller("articles")
+export class ArticleController {
+  constructor(private readonly svc: ArticleService) {}
+
+  @Post() @UseGuards(JwtAuthGuard)
+  async create(@Req() req, @Body() body: unknown) {
+    const dto = CreateArticleSchema.parse(body);          // 失敗 throw → 400
+    return { code: 201, message: "created", data: await this.svc.create(req.user.id, dto) };
+  }
+}
+
+@Injectable()
+export class ArticleService {
+  constructor(private readonly repo: ArticleRepository) {}
+  async create(userId: number, dto: CreateArticleDto) {
+    try {
+      return await this.repo.create({ ...dto, userId });
+    } catch {
+      throw new InternalServerErrorException("建立文章失敗"); // 由 Exception Filter 轉成 500
+    }
+  }
+}
+
+export class PrismaArticleRepository implements ArticleRepository {
+  constructor(private readonly prisma: PrismaClient) {}
+  create(data: Prisma.ArticleUncheckedCreateInput) {
+    return this.prisma.article.create({ data, include: { user: true } });
+  }
+}
+```
+
+```go
+// Go：Gin + GORM + binding（節錄自本專案）
+
+// domain/article.go —— 驗證規則寫在 tag
+type CreateArticleRequest struct {
+	Title   string `json:"title" binding:"required,min=1,max=200"`
+	Content string `json:"content" binding:"required,min=1"`
+}
+
+// handler/article_handler.go
+func (h *ArticleHandler) Create(c *gin.Context) {
+	var req domain.CreateArticleRequest
+	if err := c.ShouldBindJSON(&req); err != nil { // 失敗「回傳」err，不是 throw
+		response.BadRequest(c, "請求參數驗證失敗："+err.Error())
+		return
+	}
+	article, err := h.articleUsecase.Create(c.GetUint("user_id"), req) // user_id 由 JWT middleware 塞進來
+	if err != nil {
+		handleError(c, err) // errors.Is 判斷種類 → 狀態碼
+		return
+	}
+	response.Created(c, article)
+}
+
+// usecase/article_usecase.go
+func (u *articleUsecase) Create(userID uint, req domain.CreateArticleRequest) (*domain.Article, error) {
+	article := &domain.Article{Title: req.Title, Content: req.Content, UserID: userID}
+	if err := u.articleRepo.Create(article); err != nil {
+		return nil, apperror.Wrap(apperror.ErrInternal, "建立文章失敗")
+	}
+	return u.articleRepo.FindByID(article.ID)
+}
+
+// repository/article_repository.go
+func (r *articleRepository) Create(article *domain.Article) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(article).Error; err != nil {
+			return err // 回傳 error → rollback
+		}
+		return tx.Preload("User").First(article, article.ID).Error
+	})
+}
+
+// main.go —— 沒有容器，自己接線
+articleRepo := repository.NewArticleRepository(db)
+articleUsecase := usecase.NewArticleUsecase(articleRepo)
+articleHandler := handler.NewArticleHandler(articleUsecase)
+```
+
+**心智轉換**：
+
+- **錯誤是回傳值，不是例外**。TS 習慣「一路 throw，最外層 filter 統一接」；Go 每一層都 `if err != nil { return ... }`，並用 `apperror.Wrap` 把「錯誤種類」（哨兵錯誤）一路帶到 handler，再由 `errors.Is` 對應 HTTP 狀態碼。
+- **沒有魔法容器**。NestJS 的 `@Injectable()` + Module 會在執行期幫你組裝；Go 在 `main.go` 手動 `New`，好處是依賴關係一眼看得到、編譯期就檢查，代價是要自己寫接線程式碼（等依賴多到很煩，才上 Wire，見搶票系統）。
+- **一個 struct 身兼三職**。TS 常見 Prisma model + zod schema + DTO 三份定義；Go 用同一個 struct 的 `json` / `gorm` / `binding` tag 同時描述序列化、資料表、驗證——但請求用的 `CreateArticleRequest` 還是和實體 `Article` 分開，避免使用者亂傳 `user_id`。
+- **同步寫法，並發交給 runtime**。Go 沒有 `async/await`，每個請求本來就跑在自己的 goroutine 裡，DB 呼叫直接「阻塞」等結果，不會卡住其他請求。
 
 ---
 

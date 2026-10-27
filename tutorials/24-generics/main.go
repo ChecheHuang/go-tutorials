@@ -17,7 +17,7 @@
 //   2. 類型約束（Type Constraints）：限制 T 必須滿足的條件
 //   3. 類型推斷（Type Inference）：編譯器自動推斷 T 是什麼
 //
-// 執行方式：go run ./tutorials/31-generics
+// 執行方式：go run ./tutorials/24-generics
 // ==========================================================================
 
 package main
@@ -36,6 +36,7 @@ import (
 // Min 回傳兩個可比較值中的較小者
 // [T cmp.Ordered]：T 必須是「可排序的」（int, float64, string 等）
 // cmp.Ordered = ~int | ~int8 | ... | ~float64 | ~string
+// TS: function min<T extends number | string>(a: T, b: T): T。差別：Go 用方括號，而且 < 能不能用完全由約束決定
 func Min[T cmp.Ordered](a, b T) T {
 	if a < b {
 		return a
@@ -53,6 +54,7 @@ func Max[T cmp.Ordered](a, b T) T {
 
 // Contains 檢查 slice 是否包含某個元素
 // [T comparable]：T 必須支援 == 運算子
+// TS: arr.includes(item)。差別：TS 對物件比的是參考（===）；Go 的 comparable 對 struct 是逐欄位比「值」，而 slice/map/func 不能當 comparable
 func Contains[T comparable](slice []T, item T) bool {
 	for _, v := range slice {
 		if v == item {
@@ -64,6 +66,7 @@ func Contains[T comparable](slice []T, item T) bool {
 
 // Map 把 []T 轉換成 []U（函式式程式設計的 map）
 // [T, U any]：兩個獨立的類型參數
+// TS: arr.map(fn) 是陣列內建方法；Go 的 slice 沒有方法，而且方法不能有自己的型別參數，所以只能寫成頂層函式
 func Map[T, U any](slice []T, fn func(T) U) []U {
 	result := make([]U, len(slice))
 	for i, v := range slice {
@@ -107,6 +110,7 @@ func (s *Stack[T]) Push(item T) {
 
 func (s *Stack[T]) Pop() (T, bool) {
 	if len(s.items) == 0 {
+		// TS: return undefined（回傳型別 T | undefined）。Go 沒有 undefined，改回傳 T 的零值 + false；TS 因型別擦除也做不到「new 一個 T 的預設值」
 		var zero T // 回傳零值（int→0, string→"", 指標→nil）
 		return zero, false
 	}
@@ -138,6 +142,7 @@ func NewPair[K, V any](key K, value V) Pair[K, V] {
 }
 
 // Result 泛型結果類型（類似 Rust 的 Result<T, E>）
+// TS: 常寫成可辨識聯集 type Result<T> = { ok: true; value: T } | { ok: false; error: Error }。Go 沒有聯集型別，只能用 struct 模擬
 type Result[T any] struct {
 	value T
 	err   error
@@ -165,6 +170,7 @@ func (r Result[T]) UnwrapOr(defaultValue T) T {
 // ==========================================================================
 
 // Number 自訂類型約束：所有數值類型
+// TS: 只有一個 number，所以 T extends number 就夠了；Go 有十幾種數值型別，要用「型別集合」列出來，~ 代表連自訂型別一起收
 type Number interface {
 	~int | ~int8 | ~int16 | ~int32 | ~int64 |
 		~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 |
@@ -272,11 +278,11 @@ func (u User) String() string {
 
 func main() {
 	fmt.Println("==========================================")
-	fmt.Println(" 第三十一課：Go 泛型（Generics）")
+	fmt.Println(" 第二十四課：Go 泛型（Generics）")
 	fmt.Println("==========================================")
 
 	// ──── 1. 基本泛型函式 ────
-	fmt.Println("\n=== 1. 基本泛型函式 ===\n")
+	fmt.Print("\n=== 1. 基本泛型函式 ===\n\n")
 
 	fmt.Printf("Min(3, 5)        = %d\n", Min(3, 5))
 	fmt.Printf("Min(3.14, 2.71)  = %.2f\n", Min(3.14, 2.71))
@@ -289,7 +295,7 @@ func main() {
 	fmt.Printf("Contains(%v, 9)  = %v\n", nums, Contains(nums, 9))
 
 	// ──── 2. 函式式操作 ────
-	fmt.Println("\n=== 2. 函式式操作（Map/Filter/Reduce）===\n")
+	fmt.Print("\n=== 2. 函式式操作（Map/Filter/Reduce）===\n\n")
 
 	doubled := Map(nums, func(n int) int { return n * 2 })
 	fmt.Printf("Map(double): %v\n", doubled)
@@ -304,6 +310,7 @@ func main() {
 	fmt.Printf("Reduce(sum): %d\n", total)
 
 	// 鏈式操作
+	// TS: nums.map(n => n * n).filter(n => n > 5).reduce((a, n) => a + n, 0)。Go 沒有方法鏈，只能由內往外巢狀呼叫
 	result := Reduce(
 		Filter(
 			Map(nums, func(n int) int { return n * n }), // 平方
@@ -315,7 +322,7 @@ func main() {
 	fmt.Printf("Map²→Filter>5→Sum: %d\n", result) // 9+16+25 = 50
 
 	// ──── 3. 泛型資料結構 ────
-	fmt.Println("\n=== 3. 泛型資料結構 ===\n")
+	fmt.Print("\n=== 3. 泛型資料結構 ===\n\n")
 
 	// Stack
 	var s Stack[string]
@@ -337,6 +344,7 @@ func main() {
 	parseAge := func(s string) Result[int] {
 		var n int
 		if _, err := fmt.Sscanf(s, "%d", &n); err != nil {
+			// TS: 跟 TS 一樣，參數推不出型別時要明寫：err<number>(...) ↔ Err[int](...)
 			return Err[int](fmt.Errorf("無效的年齡: %q", s))
 		}
 		return Ok(n)
@@ -346,7 +354,7 @@ func main() {
 	fmt.Printf("parseAge(\"abc\"): %d (預設值)\n", parseAge("abc").UnwrapOr(-1))
 
 	// ──── 4. 類型約束 ────
-	fmt.Println("\n=== 4. 類型約束（Number）===\n")
+	fmt.Print("\n=== 4. 類型約束（Number）===\n\n")
 
 	ints := []int{1, 2, 3, 4, 5}
 	floats := []float64{1.1, 2.2, 3.3}
@@ -356,7 +364,7 @@ func main() {
 	fmt.Printf("Average(ints): %.2f\n", Average(ints))
 
 	// ──── 5. 實際應用：泛型工具函式 ────
-	fmt.Println("\n=== 5. 實際應用：使用者資料處理 ===\n")
+	fmt.Print("\n=== 5. 實際應用：使用者資料處理 ===\n\n")
 
 	users := []User{
 		{1, "Alice", 30, "admin"},
@@ -389,7 +397,7 @@ func main() {
 	fmt.Printf("年齡排序: %v\n", sorted)
 
 	// ──── 6. Go 1.21 標準庫的泛型函式 ────
-	fmt.Println("\n=== 6. Go 1.21 標準庫的泛型函式（slices/maps 套件）===\n")
+	fmt.Print("\n=== 6. Go 1.21 標準庫的泛型函式（slices/maps 套件）===\n\n")
 
 	words := []string{"banana", "apple", "cherry", "date"}
 	fmt.Printf("原始:  %v\n", words)
@@ -400,7 +408,7 @@ func main() {
 	fmt.Printf("Map keys: %v\n", Keys(scores))
 
 	// ──── 7. 泛型使用時機 ────
-	fmt.Println("\n=== 7. 泛型使用時機 ===\n")
+	fmt.Print("\n=== 7. 泛型使用時機 ===\n\n")
 
 	fmt.Println("✅ 適合泛型：")
 	fmt.Println("  - 資料結構（Stack, Queue, Tree, Set）")
@@ -417,7 +425,7 @@ func main() {
 	fmt.Println("  （不要一開始就過度設計）")
 
 	// ──── Map/Filter/Reduce 鏈的最終示範 ────
-	fmt.Println("\n=== 完整示範：處理文章標題 ===\n")
+	fmt.Print("\n=== 完整示範：處理文章標題 ===\n\n")
 
 	titles := []string{"  Go 泛型  ", "  Prometheus 監控  ", "  gRPC 教學  ", "  CI/CD  "}
 	processed := Map(

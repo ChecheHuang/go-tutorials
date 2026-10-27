@@ -13,7 +13,7 @@
 //	go get github.com/golang-jwt/jwt/v5
 //	go get golang.org/x/crypto/bcrypt
 //
-// 執行方式：go run ./tutorials/16-jwt-auth
+// 執行方式：go run ./tutorials/18-jwt-auth
 package main
 
 import (
@@ -65,6 +65,7 @@ import (
 //   - 用 bcrypt 雜湊 → 駭客拿到雜湊值也無法反推原始密碼
 
 // jwtSecret 是簽名用的密鑰（生產環境必須用環境變數，不能寫在程式碼裡）
+// TS: const secret = process.env.JWT_SECRET!；Go 對應的是 os.Getenv("JWT_SECRET")
 const jwtSecret = "my-super-secret-key-for-tutorial" // JWT 簽名密鑰
 
 // ========================================
@@ -78,6 +79,8 @@ func hashPassword(password string) (string, error) {
 	// bcrypt.DefaultCost = 10，數字越高越安全但越慢
 	// GenerateFromPassword 會自動加入隨機鹽值（salt）
 	// 所以同一個密碼每次雜湊的結果都不一樣！
+	// TS: const hash = await bcrypt.hash(password, 10)。Node 要用非同步版以免卡住 event loop；
+	//     Go 直接同步呼叫，只會佔住目前這個 goroutine，不影響其他請求
 	bytes, err := bcrypt.GenerateFromPassword(
 		[]byte(password),   // 將字串轉為位元組切片
 		bcrypt.DefaultCost, // 使用預設的計算成本（10）
@@ -94,6 +97,7 @@ func hashPassword(password string) (string, error) {
 func checkPassword(password, hash string) bool {
 	// CompareHashAndPassword 會從 hash 中提取鹽值
 	// 然後用同樣的鹽值雜湊 password，比對結果
+	// TS: return await bcrypt.compare(password, hash)（回傳 boolean）；Go 回傳 error，nil 才代表相符
 	err := bcrypt.CompareHashAndPassword(
 		[]byte(hash),     // 資料庫中的雜湊值
 		[]byte(password), // 使用者輸入的密碼
@@ -110,6 +114,8 @@ func checkPassword(password, hash string) bool {
 // 回傳：Token 字串、錯誤
 func generateToken(userID uint) (string, error) {
 	// Claims 就是 Token 中攜帶的資料（像門票上印的資訊）
+	// TS: jwt.sign({ user_id: userID }, secret, { algorithm: "HS256", expiresIn: "24h" })
+	//     差別：jsonwebtoken 會自動填 iat 並由 expiresIn 算出 exp；這裡用 MapClaims 要自己放
 	claims := jwt.MapClaims{ // 建立一個 Claims 映射
 		"user_id": userID,                                // 使用者 ID（自訂欄位）
 		"exp":     time.Now().Add(24 * time.Hour).Unix(), // 過期時間：24 小時後
@@ -138,9 +144,12 @@ func generateToken(userID uint) (string, error) {
 // 回傳：Claims（Token 中的資料）、錯誤
 func validateToken(tokenString string) (jwt.MapClaims, error) {
 	// jwt.Parse 會解析 Token 字串，並用回呼函式提供密鑰
+	// TS: const payload = jwt.verify(tokenString, secret, { algorithms: ["HS256"] })，失敗會 throw；
+	//     Go 不丟例外，失敗時回傳 err（過期可用 errors.Is(err, jwt.ErrTokenExpired) 判斷）
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
 		// 安全檢查：確認簽名演算法是 HMAC 系列
 		// 這是為了防止「演算法替換攻擊」
+		// TS: 等同 jsonwebtoken 的 algorithms: ["HS256"] 選項，只是 Go 寫在 keyFunc 回呼裡
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok { // 如果不是 HMAC 演算法
 			return nil, fmt.Errorf("不支援的簽名演算法: %v", token.Header["alg"]) // 拒絕
 		}
@@ -152,6 +161,7 @@ func validateToken(tokenString string) (jwt.MapClaims, error) {
 	}
 
 	// 從 Token 中提取 Claims
+	// TS: verify 回傳的 payload 直接就是物件；Go 要先把 token.Claims（介面）斷言成 jwt.MapClaims
 	if claims, ok := token.Claims.(jwt.MapClaims); ok && token.Valid { // 確認 Token 有效
 		return claims, nil // 回傳 Claims
 	}
@@ -319,6 +329,7 @@ func main() {
 	fmt.Printf("Authorization: %s...\n", authHeader[:50]) // 只顯示前 50 個字元
 
 	// 從 header 中提取 Token
+	// TS: const token = req.headers.authorization?.split(" ")[1]
 	headerParts := strings.SplitN(authHeader, " ", 2)        // 用空格分割成兩部分
 	if len(headerParts) != 2 || headerParts[0] != "Bearer" { // 檢查格式
 		fmt.Println("格式錯誤！應該是：Bearer <token>") // 格式錯誤
@@ -333,6 +344,7 @@ func main() {
 	}
 
 	// Token 驗證成功，取得使用者資訊
+	// TS: const userId: number = payload.user_id。Go 的 MapClaims 是 map[string]any，JSON 數字一律是 float64，要先斷言再轉 uint
 	authenticatedUserID := uint(loginClaims["user_id"].(float64)) // 從 Token 提取 user_id
 	fmt.Printf("Token 驗證成功！使用者 ID：%d\n", authenticatedUserID)     // 顯示使用者 ID
 

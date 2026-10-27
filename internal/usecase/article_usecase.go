@@ -8,6 +8,7 @@ import (
 )
 
 // ArticleUsecase 定義文章業務邏輯的介面
+// TS: interface ArticleService { create(userId: number, dto: CreateArticleDto): Promise<Article>; ... }。差別：方法是同步的（沒有 Promise），回傳 (值, error) 二元組。
 type ArticleUsecase interface {
 	Create(userID uint, req domain.CreateArticleRequest) (*domain.Article, error)
 	GetByID(id uint) (*domain.Article, error)
@@ -22,6 +23,7 @@ type articleUsecase struct {
 }
 
 // NewArticleUsecase 建立文章 Usecase 實例
+// TS: export class ArticleService { constructor(private readonly repo: ArticleRepository) {} }。差別：struct 是小寫（不匯出），外部只能透過這個工廠函式拿到「介面」，等於強制 programming to interface。
 func NewArticleUsecase(articleRepo domain.ArticleRepository) ArticleUsecase {
 	return &articleUsecase{articleRepo: articleRepo}
 }
@@ -34,6 +36,7 @@ func (u *articleUsecase) Create(userID uint, req domain.CreateArticleRequest) (*
 		UserID:  userID,
 	}
 
+	// TS: try { await this.repo.create(a) } catch (e) { throw new InternalServerErrorException("建立文章失敗") }。差別：沒有例外，用 apperror.Wrap 把哨兵錯誤包起來往上回傳，handler 再用 errors.Is 判斷狀態碼。
 	if err := u.articleRepo.Create(article); err != nil {
 		return nil, apperror.Wrap(apperror.ErrInternal, "建立文章失敗")
 	}
@@ -62,10 +65,12 @@ func (u *articleUsecase) Update(id, userID uint, req domain.UpdateArticleRequest
 		return nil, apperror.Wrap(apperror.ErrNotFound, "文章 ID=%d", id)
 	}
 
+	// TS: if (article.userId !== userId) throw new ForbiddenException()。差別：權限錯誤一樣是「回傳值」，靠 ErrForbidden 哨兵讓 handler 對應到 403。
 	if article.UserID != userID {
 		return nil, apperror.Wrap(apperror.ErrForbidden, "無權限修改文章 ID=%d", id)
 	}
 
+	// TS: if (dto.title !== undefined) article.title = dto.title。差別：Go 字串沒有 undefined，沒傳就是零值 ""，所以用 != "" 判斷「有沒有給」（代價是無法刻意設成空字串）。
 	if req.Title != "" {
 		article.Title = req.Title
 	}

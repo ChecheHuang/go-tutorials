@@ -1303,16 +1303,15 @@ Swagger UI 提供互動式介面，可以直接在瀏覽器中測試 API。
 ```dockerfile
 # === 階段 1：建置 ===
 FROM golang:1.23-alpine AS builder
-RUN apk add --no-cache gcc musl-dev     # SQLite 需要 C 編譯器
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download                      # 先下載依賴（利用 Docker 快取）
 COPY . .
-RUN CGO_ENABLED=1 go build -o /app/server ./cmd/server/
+RUN CGO_ENABLED=0 go build -o /app/server ./cmd/server/  # 純 Go SQLite，不需要 CGO
 
 # === 階段 2：執行 ===
 FROM alpine:3.19
-RUN apk add --no-cache ca-certificates sqlite-libs
+RUN apk add --no-cache ca-certificates
 WORKDIR /app
 COPY --from=builder /app/server .        # 只複製編譯好的二進位檔
 EXPOSE 8080

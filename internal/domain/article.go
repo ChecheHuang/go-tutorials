@@ -8,6 +8,8 @@ import (
 	"gorm.io/gorm"
 )
 
+// TS: Prisma schema 的 `model Article { id Int @id; title String @db.VarChar(200); ... }`。差別：Go 用一個 struct 加 tag 同時描述 JSON（json:"..."）與資料表（gorm:"..."），沒有獨立的 schema 檔。
+
 // Article 定義文章實體
 type Article struct {
 	ID        uint           `json:"id" gorm:"primaryKey"`
@@ -21,11 +23,15 @@ type Article struct {
 	DeletedAt gorm.DeletedAt `json:"deleted_at,omitempty" gorm:"index"` // 軟刪除
 }
 
+// TS: const CreateArticleSchema = z.object({ title: z.string().min(1).max(200), content: z.string().min(1) })。差別：驗證規則寫在 binding tag 裡，型別與規則綁在同一個 struct，不必再 z.infer。
+
 // CreateArticleRequest 定義建立文章的請求結構
 type CreateArticleRequest struct {
 	Title   string `json:"title" binding:"required,min=1,max=200" example:"我的第一篇文章"`
 	Content string `json:"content" binding:"required,min=1" example:"這是文章的內容，支援很長的文字..."`
 }
+
+// TS: CreateArticleSchema.partial()（或 Partial<CreateArticleDto>）。差別：Go 沒有 Partial<T> 這種型別運算，要另寫一個 struct，用 omitempty 表示「可以不傳」。
 
 // UpdateArticleRequest 定義更新文章的請求結構
 type UpdateArticleRequest struct {
@@ -42,6 +48,7 @@ type ArticleQuery struct {
 }
 
 // ArticleRepository 定義文章的資料存取介面
+// TS: interface ArticleRepository { create(a: Article): Promise<void>; findById(id: number): Promise<Article | null>; ... }。差別：「找不到」不是回傳 null，而是回傳 error；介面放在 domain 層（使用方），由 repository 層實作。
 type ArticleRepository interface {
 	Create(article *Article) error
 	FindByID(id uint) (*Article, error)

@@ -64,12 +64,16 @@ func demoSchemaDesign() {
 // ==========================================================================
 
 // SimpleTable 模擬資料表（用來展示有無索引的查詢差異）
+//
+// TS: class SimpleTable { rows: Record<string, string>[] = []; index = new Map<string, number[]>() }
+// 差別：這裡是用 map 模擬；真正的 PostgreSQL 索引是 B-Tree，由資料庫自己維護
 type SimpleTable struct {
 	rows  []map[string]string
 	index map[string][]int // column_value → row indices
 }
 
 func NewSimpleTable() *SimpleTable {
+	// TS: constructor 裡 this.index = new Map()。Go 的 map 一定要 make 初始化，對 nil map 寫入會 panic
 	return &SimpleTable{
 		rows:  make([]map[string]string, 0),
 		index: make(map[string][]int),
@@ -81,6 +85,7 @@ func (t *SimpleTable) Insert(row map[string]string) {
 	t.rows = append(t.rows, row)
 
 	// 自動更新索引（模擬 CREATE INDEX）
+	// TS: for (const [col, val] of Object.entries(row)) { ... }。差別：Go 走訪 map 的順序是隨機的
 	for col, val := range row {
 		key := col + ":" + val
 		t.index[key] = append(t.index[key], idx)
@@ -89,6 +94,7 @@ func (t *SimpleTable) Insert(row map[string]string) {
 
 // FullScan 全表掃描（沒有索引）
 func (t *SimpleTable) FullScan(column, value string) ([]map[string]string, int) {
+	// TS: return [rows.filter((r) => r[column] === value), rows.length]。Go 沒有 filter，用 for + append
 	var results []map[string]string
 	scanned := 0
 	for _, row := range t.rows {
@@ -103,6 +109,7 @@ func (t *SimpleTable) FullScan(column, value string) ([]map[string]string, int) 
 // IndexScan 索引掃描（有索引）
 func (t *SimpleTable) IndexScan(column, value string) ([]map[string]string, int) {
 	key := column + ":" + value
+	// TS: const indices = this.index.get(key); if (indices === undefined) ...。Go 用 comma-ok 判斷 key 存不存在
 	indices, exists := t.index[key]
 	if !exists {
 		return nil, 1 // 查索引 1 次就知道不存在
@@ -123,6 +130,7 @@ func demoIndexOptimization() {
 
 	// 插入 10000 筆資料
 	emails := []string{"alice", "bob", "carol", "dave", "eve"}
+	// TS: emails[Math.floor(Math.random() * emails.length)] ≈ Go 的 emails[rand.Intn(len(emails))]
 	for i := 0; i < 10000; i++ {
 		table.Insert(map[string]string{
 			"id":    fmt.Sprintf("%d", i+1),
@@ -134,6 +142,8 @@ func demoIndexOptimization() {
 	target := "alice@example.com"
 
 	// 全表掃描
+	// TS: const start = performance.now(); ...; performance.now() - start（毫秒數字）
+	//     Go 的 time.Since 回傳 time.Duration，印出來自動帶單位（如 1.2ms）
 	start := time.Now()
 	results1, scanned1 := table.FullScan("email", target)
 	fullScanTime := time.Since(start)
@@ -221,6 +231,8 @@ func demoIndexTypes() {
 // ==========================================================================
 
 func demoGORMSwitch() {
+	// TS: Prisma 換資料庫是改 schema.prisma 的 provider = "postgresql" 加上 DATABASE_URL；
+	//     Go 是換 driver 套件的 import，並記得用 db.DB() 設定連線池（Go 預設不限制連線數）
 	fmt.Println("\n🔧 Demo 5: GORM 切換 PostgreSQL（只需改 2 行）")
 	fmt.Println("─────────────────────────────────────────────")
 	fmt.Println()
@@ -293,5 +305,6 @@ func main() {
 	demoExplain()
 
 	fmt.Println()
+	// TS: 沒用到的 import 在 TS 頂多是 lint 警告；Go 直接編譯失敗，所以才需要下面這行
 	_ = strings.Builder{} // 避免 unused import
 }

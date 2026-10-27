@@ -19,7 +19,7 @@
 //   2. 加上上下文資訊（在哪裡、做什麼時出錯）
 //   3. 讓呼叫者可以判斷錯誤類型（errors.Is/As）
 //
-// 執行方式：go run ./tutorials/25-error-wrapping
+// 執行方式：go run ./tutorials/16-error-wrapping
 // ==========================================================================
 
 package main // 宣告這是 main 套件
@@ -42,16 +42,20 @@ import (
 //   err := fmt.Errorf("失敗: %v", originalErr)  ← 不能用 errors.Is 解包！
 
 // 模擬的底層錯誤（資料庫層）
+// TS: export const ErrNotFound = new Error("記錄不存在")，或更常見的 class NotFoundError extends Error {}。
+// 差別：Go 習慣用「同一個錯誤值」當標記，靠 errors.Is 比對身分，而不是 instanceof 或比 message
 var ErrNotFound = errors.New("記錄不存在")           // 資料庫：找不到記錄
 var ErrDuplicate = errors.New("記錄已存在")          // 資料庫：重複插入
 var ErrConnectionFailed = errors.New("資料庫連線失敗") // 資料庫：連線錯誤
 
 func demonstrateBasicWrapping() { // 示範基本包裝
-	fmt.Println("=== 1. fmt.Errorf %w 基本包裝 ===\n")
+	fmt.Print("=== 1. fmt.Errorf %w 基本包裝 ===\n\n")
 
 	// 模擬 Repository 層：把底層錯誤包裝後回傳
 	findUser := func(id int) error {
 		// 模擬資料庫回傳 "記錄不存在"
+		// TS: throw new Error(`findUser(id=${id})`, { cause: dbErr })。
+		//     差別：TS 的 message 不會自動帶上 cause 的訊息；Go 的 %w 會把內層訊息直接串進字串
 		dbErr := ErrNotFound                                // 底層錯誤
 		return fmt.Errorf("findUser(id=%d): %w", id, dbErr) // 包裝：加上上下文
 	}
@@ -70,6 +74,7 @@ func demonstrateBasicWrapping() { // 示範基本包裝
 	// 輸出：getOrder: 查詢使用者失敗: findUser(id=42): 記錄不存在
 
 	// errors.Is：沿著整條錯誤鏈向內找，看是否包含特定錯誤
+	// TS: 沒有內建，要自己寫 for (let e = err; e; e = e.cause) if (e === ErrNotFound) ...
 	fmt.Printf("errors.Is(err, ErrNotFound) = %v\n", errors.Is(err, ErrNotFound))
 	// 輸出：true（即使 ErrNotFound 被包了兩層，也能找到！）
 
@@ -77,6 +82,7 @@ func demonstrateBasicWrapping() { // 示範基本包裝
 	// 輸出：false
 
 	// errors.Unwrap：剝一層（只剝一層）
+	// TS: err.cause
 	unwrapped := errors.Unwrap(err)
 	fmt.Printf("Unwrap 一層: %v\n", unwrapped)
 	// 輸出：findUser(id=42): 記錄不存在
@@ -98,6 +104,9 @@ func demonstrateBasicWrapping() { // 示範基本包裝
 // 自訂 error type 只需要實作 Error() string 方法
 
 // AppError 應用程式層的自訂錯誤
+//
+// TS: class AppError extends Error { constructor(public code: string, public status: number, opts?: { cause?: unknown }) {...} }
+// 差別：Go 不用繼承，只要有 Error() string 方法就是 error；Cause 欄位 + Unwrap() 就相當於 TS 的 cause
 type AppError struct {
 	Code    string // 錯誤代碼（給前端使用）
 	Message string // 使用者看到的錯誤訊息
@@ -148,7 +157,7 @@ func newAppError(template *AppError, cause error) *AppError {
 }
 
 func demonstrateCustomError() { // 示範自訂錯誤類型
-	fmt.Println("\n=== 2. 自訂錯誤類型（Custom Error Type）===\n")
+	fmt.Print("\n=== 2. 自訂錯誤類型（Custom Error Type）===\n\n")
 
 	// 模擬 Repository：資料庫找不到使用者
 	findUserInDB := func(id int) error {
@@ -174,6 +183,8 @@ func demonstrateCustomError() { // 示範自訂錯誤類型
 	// errors.As：在錯誤鏈中找到特定類型的錯誤（比 errors.Is 更強大）
 	// errors.Is 只能判斷「是不是同一個錯誤」
 	// errors.As 可以「取出錯誤物件」，然後存取它的欄位
+	// TS: if (err instanceof AppError) { err.code ... }，但 instanceof 只看最外層；
+	//     errors.As 會穿透整條鏈，找到第一個 *AppError 並填進 appErr
 	var appErr *AppError
 	if errors.As(err, &appErr) { // 如果錯誤鏈中有 *AppError
 		fmt.Printf("錯誤代碼: %s\n", appErr.Code)       // USER_NOT_FOUND
@@ -202,6 +213,8 @@ func (e *ValidationError) Error() string {
 }
 
 // MultiError 多個錯誤的集合（一次回傳所有驗證錯誤）
+//
+// TS: new AggregateError([e1, e2], "驗證失敗")，取用時讀 .errors。Go 標準庫也有 errors.Join(e1, e2)
 type MultiError struct {
 	Errors []error // 所有錯誤的列表
 }
@@ -220,7 +233,7 @@ func (m *MultiError) Unwrap() []error {
 }
 
 func demonstrateErrorsIsAs() { // 示範 errors.Is 和 errors.As
-	fmt.Println("\n=== 3. errors.Is vs errors.As 完整示範 ===\n")
+	fmt.Print("\n=== 3. errors.Is vs errors.As 完整示範 ===\n\n")
 
 	// ---- errors.Is：判斷「是不是這個錯誤」----
 	fmt.Println("【errors.Is：沿著錯誤鏈找特定錯誤】")
@@ -285,12 +298,13 @@ var gormErrRecordNotFound = errors.New("gorm: record not found")
 var ErrArticleNotFound = errors.New("文章不存在")
 
 func demonstrateErrorFlow() { // 示範錯誤在各層的流向
-	fmt.Println("\n=== 4. Clean Architecture 中的錯誤流向 ===\n")
+	fmt.Print("\n=== 4. Clean Architecture 中的錯誤流向 ===\n\n")
 
 	// Repository 層：把 DB 錯誤轉換成領域錯誤
 	findArticleRepo := func(id int) error {
 		dbErr := gormErrRecordNotFound // 模擬 DB 錯誤
 		if errors.Is(dbErr, gormErrRecordNotFound) {
+			// TS: 類似在 Prisma repository 裡 catch P2025 後 throw new NotFoundError(..., { cause })，不讓上層看到 ORM 的錯誤
 			return fmt.Errorf("findArticle(id=%d): %w", id, ErrArticleNotFound) // 轉換成領域錯誤
 		}
 		return fmt.Errorf("findArticle: 資料庫錯誤: %w", dbErr)
@@ -313,6 +327,8 @@ func demonstrateErrorFlow() { // 示範錯誤在各層的流向
 		}
 
 		// 判斷錯誤類型（不管包了幾層，errors.Is 都能找到）
+		// TS: Express 的錯誤處理 middleware 常寫 if (err instanceof NotFoundError) res.status(404)...
+		//     Go 沒有 throw 自動冒泡到這裡，錯誤是一層一層 return 上來的
 		switch {
 		case errors.Is(err, ErrArticleNotFound):
 			fmt.Printf("  GET /articles/%d → 404 Not Found: %v\n", id, err)
@@ -335,12 +351,12 @@ func demonstrateErrorFlow() { // 示範錯誤在各層的流向
 // ==========================================================================
 
 func demonstrateBestPractices() { // 示範最佳實踐
-	fmt.Println("\n=== 5. 錯誤處理最佳實踐 ===\n")
+	fmt.Print("\n=== 5. 錯誤處理最佳實踐 ===\n\n")
 
 	fmt.Println("✅ 正確做法：")
 	fmt.Println()
 	fmt.Println("  1. 每層都包裝錯誤，加上上下文：")
-	fmt.Println(`     return fmt.Errorf("createUser(email=%s): %w", email, err)`)
+	fmt.Printf("%s\n", `     return fmt.Errorf("createUser(email=%s): %w", email, err)`)
 	fmt.Println()
 	fmt.Println("  2. 用 errors.Is 判斷錯誤類型（不要比較 err.Error() 字串！）：")
 	fmt.Println("     ✅ errors.Is(err, ErrNotFound)")
@@ -358,8 +374,8 @@ func demonstrateBestPractices() { // 示範最佳實踐
 	fmt.Println()
 	fmt.Println("❌ 錯誤做法：")
 	fmt.Println()
-	fmt.Println(`  1. 用 %v 不用 %w（無法用 errors.Is 判斷）：`)
-	fmt.Println(`     ❌ return fmt.Errorf("失敗: %v", err)`)
+	fmt.Printf("%s\n", `  1. 用 %v 不用 %w（無法用 errors.Is 判斷）：`)
+	fmt.Printf("%s\n", `     ❌ return fmt.Errorf("失敗: %v", err)`)
 	fmt.Println(`     ✅ return fmt.Errorf("失敗: %w", err)`)
 	fmt.Println()
 	fmt.Println("  2. 吞掉錯誤（不處理也不記錄）：")
@@ -371,7 +387,7 @@ func demonstrateBestPractices() { // 示範最佳實踐
 
 func main() { // 程式進入點
 	fmt.Println("==========================================")
-	fmt.Println(" 第二十五課：Error Wrapping 完整示範")
+	fmt.Println(" 第十六課：Error Wrapping 完整示範")
 	fmt.Println("==========================================")
 
 	demonstrateBasicWrapping() // 1. fmt.Errorf %w

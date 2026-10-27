@@ -17,11 +17,20 @@ func InitializeApp(cfg *config.Config, tracer trace.Tracer) (*App, func(), error
 	}
 
 	stock := ProvideStockStore(cfg)
+
+	walLog, cleanupWAL, err := ProvideWAL(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	idem, cleanupIdem := ProvideIdempotencyStore()
+
 	broker := ProvideBroker()
 	hub := ProvideHub()
 
 	grpcComps, err := ProvideGRPC()
 	if err != nil {
+		cleanupIdem()
+		cleanupWAL()
 		return nil, nil, err
 	}
 
@@ -31,16 +40,18 @@ func InitializeApp(cfg *config.Config, tracer trace.Tracer) (*App, func(), error
 	orderWriteRepo := ProvideOrderWriteRepo(db)
 	orderReadRepo := ProvideOrderReadRepo(db)
 
-	ticketUsecase := ProvideTicketUsecase(stock, eventRepo, orderWriteRepo, orderReadRepo, broker, tracer)
+	ticketUsecase := ProvideTicketUsecase(stock, eventRepo, orderWriteRepo, orderReadRepo, broker, walLog, idem, tracer)
 	ticketHandler := ProvideTicketHandler(ticketUsecase)
 	wsHandler := ProvideWSHandler(hub, cfg)
 
-	paymentWorker := ProvidePaymentWorker(broker, orderWriteRepo, grpcComps, breaker, hub, tracer)
+	paymentWorker := ProvidePaymentWorker(broker, ticketUsecase, idem, grpcComps, breaker, hub, tracer)
 	stockBroadcaster := ProvideStockBroadcaster(broker, hub)
 
 	cleanup := func() {
 		grpcComps.Cleanup()
 		broker.Close()
+		cleanupIdem()
+		cleanupWAL()
 	}
 
 	app := &App{

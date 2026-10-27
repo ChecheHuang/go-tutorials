@@ -16,7 +16,7 @@
 // 中介層的英文 Middleware 字面意思是「中間的軟體」
 // 它讓你把「每個請求都需要執行」的邏輯抽出來，不用每個 Handler 都重複寫
 //
-// 執行方式：go run ./tutorials/15-middleware
+// 執行方式：go run ./tutorials/17-middleware
 // ==========================================================================
 
 package main // 宣告這是 main 套件（可執行程式）
@@ -60,6 +60,8 @@ import ( // 匯入需要的套件
 
 // LoggerMiddleware 回傳一個 gin.HandlerFunc（中介層函式）
 // 這種「回傳函式的函式」叫做「工廠函式」，方便你傳入設定參數
+//
+// TS: const logger = () => async (ctx, next) => {...}（Koa）或 (req, res, next) => {...}（Express）
 func LoggerMiddleware() gin.HandlerFunc { // 函式回傳型別是 gin.HandlerFunc
 	return func(c *gin.Context) { // 回傳真正的中介層函式，c 是每個請求的上下文
 
@@ -71,6 +73,7 @@ func LoggerMiddleware() gin.HandlerFunc { // 函式回傳型別是 gin.HandlerFu
 
 		log.Printf("[開始] %s %s", method, path) // 印出請求開始的日誌
 
+		// TS: 等同 Koa 的 await next()。Express 的 next() 遇到 async handler 不會等它跑完，計時要改用 res.on("finish")
 		// c.Next() 是關鍵：呼叫後，控制權交給下一個中介層或 Handler
 		// 等下一個中介層/Handler 執行完，控制權再回到這裡繼續執行
 		c.Next() // 繼續執行後面的 handler 或中介層
@@ -98,6 +101,7 @@ func AuthMiddleware() gin.HandlerFunc { // 回傳 gin.HandlerFunc
 		apiKey := c.GetHeader("X-API-Key") // 取得名為 X-API-Key 的 Header 值
 
 		// 情況 1：完全沒有帶 API Key
+		// TS: Express 回應後「不呼叫 next()」就擋下了；Gin 不一樣，沒有 c.Abort() 的話函式 return 後仍會繼續跑下一個 handler
 		if apiKey == "" { // 如果 API Key 是空字串
 			c.JSON(http.StatusUnauthorized, gin.H{ // 回傳 401 Unauthorized
 				"error": "缺少 X-API-Key header", // 錯誤訊息
@@ -118,6 +122,7 @@ func AuthMiddleware() gin.HandlerFunc { // 回傳 gin.HandlerFunc
 		// 情況 3：API Key 正確，通過驗證
 		// c.Set 可以在 Context 中儲存任何值，讓後面的 Handler 使用
 		// 就像在「購物車」裡放東西，Handler 可以從 Context 取出來
+		// TS: res.locals.user = "..." 或 req.user = "..."（要擴充 Request 型別）
 		c.Set("user", "authenticated-user") // 把使用者資訊存入 Context
 
 		c.Next() // 繼續執行後面的 handler（驗證通過了！）
@@ -136,6 +141,8 @@ func AuthMiddleware() gin.HandlerFunc { // 回傳 gin.HandlerFunc
 //   類比：就像大樓門禁，你需要被「白名單」才能進去
 
 // CORSMiddleware 設定允許跨域請求的 HTTP Header
+//
+// TS: app.use(cors({ origin: "*", methods: [...], allowedHeaders: [...] }))（npm 的 cors 套件）
 func CORSMiddleware() gin.HandlerFunc { // 回傳 gin.HandlerFunc
 	return func(c *gin.Context) { // 中介層函式
 
@@ -175,9 +182,13 @@ func CORSMiddleware() gin.HandlerFunc { // 回傳 gin.HandlerFunc
 // 就像在地板上鋪了軟墊——就算你摔跤，也不會受重傷
 
 // RecoveryMiddleware 防止 panic 讓整個伺服器崩潰
+//
+// TS: 類似 Express 的錯誤中介層 app.use((err, req, res, next) => res.status(500)...)，
+// 但 Go 的一般錯誤走回傳值，這裡只接「panic」這種意外狀況
 func RecoveryMiddleware() gin.HandlerFunc { // 回傳 gin.HandlerFunc
 	return func(c *gin.Context) { // 中介層函式
 
+		// TS: try { await next() } catch (e) { ... }（Koa）。Go 沒有 try/catch，用 defer + recover() 達成
 		// defer 讓這個函式在「離開 RecoveryMiddleware 時」才執行
 		// 包括正常離開和 panic 離開都會執行
 		defer func() { // 延遲執行的匿名函式
@@ -208,6 +219,8 @@ func RecoveryMiddleware() gin.HandlerFunc { // 回傳 gin.HandlerFunc
 // 參數 maxRequests：允許的最大請求次數
 // 這是一個極簡化的限流器，實際生產環境需要用 Redis 等工具
 func RateLimiter(maxRequests int) gin.HandlerFunc { // 接受最大請求數參數，回傳中介層
+	// TS: const rateLimiter = (max: number) => { let count = 0; return (req, res, next) => {...} }
+	//     差別：Node 單執行緒，count++ 不會競爭；Gin 每個請求在不同 goroutine，正式環境要用 sync.Mutex / atomic
 	requestCount := 0 // 計數器：被閉包捕獲，所有請求共享這個變數
 
 	return func(c *gin.Context) { // 回傳中介層函式（閉包）
@@ -242,6 +255,7 @@ func main() { // 程式進入點
 	// r.Use 用來加入全域中介層，注意順序！
 	// 最外層的中介層最先執行，所以 Recovery 要放最外面
 
+	// TS: app.use(recovery); app.use(logger); app.use(cors(...))。和 Express 一樣，註冊順序就是執行順序
 	r.Use(RecoveryMiddleware()) // 最外層：攔截任何 panic，防止伺服器崩潰
 	r.Use(LoggerMiddleware())   // 記錄所有請求（放在 Recovery 之後，方便在 panic 時也能記錄）
 	r.Use(CORSMiddleware())     // 跨域設定（讓前端可以呼叫 API）
@@ -270,6 +284,7 @@ func main() { // 程式進入點
 	api.Use(AuthMiddleware()) // 只對 /api 群組的路由做身份驗證
 	{                         // 大括號只是視覺分組，不是語法要求
 		api.GET("/profile", func(c *gin.Context) { // 定義 GET /api/profile
+			// TS: const user = res.locals.user。差別：c.Get 回傳 (any, bool)，要用型別斷言才能當 string 用
 			// c.Get 從 Context 取出先前 c.Set 存入的值
 			// AuthMiddleware 在驗證通過後把 "user" 存入 Context
 			user, _ := c.Get("user")     // 取出使用者資訊（_ 忽略第二個回傳值 exists）

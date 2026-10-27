@@ -1,5 +1,7 @@
 # 第六課：介面（Interfaces）
 
+> 🧸 想先用故事直覺理解這章？看 [STORY.md](./STORY.md)（小學生都懂的比喻版）。
+
 > **一句話總結**：介面就是「合約」—— 它定義了「你必須會做什麼」，但不管你「怎麼做」。
 
 ## 適合哪個階段的工程師？
@@ -217,6 +219,62 @@ type ArticleRepository interface {
 | 換資料庫 | 改 Usecase + Repository | 只改 Repository |
 | 單元測試 | 需要真資料庫 | 注入 Mock，不需要資料庫 |
 | 新增快取 | 改現有程式碼 | 寫一個新的帶快取 Repository |
+
+## 對照 TypeScript
+
+| 概念 | TypeScript | Go |
+|------|-----------|-----|
+| 定義介面 | `interface Shape { area(): number }` | `type Shape interface { Area() float64 }` |
+| 實作方式 | **結構吻合就算**（structural），`implements` 可寫可不寫 | **結構吻合就算**，而且**沒有** `implements` 可寫 |
+| 介面能放欄位嗎 | 可以（`{ name: string }`） | **不行**，只能放方法 |
+| 多型集合 | `Shape[]` | `[]Shape` |
+| 「什麼都收」的型別 | `unknown`（安全）/ `any`（不檢查） | `any`（行為像 TS 的 `unknown`） |
+| 取出具體型別 | `x as string`（**不檢查**，只是騙編譯器） | `x.(string)`（**執行期真的檢查**） |
+| 判斷型別 | `typeof x === "string"`、`x instanceof Circle` | `switch v := x.(type) { case string: ... }` |
+| 執行期還在嗎 | 介面編譯後**消失** | 介面值帶著**真實型別資訊** |
+| 空的介面變數 | `undefined` / `null` | `nil`，呼叫方法會 panic |
+
+```ts
+// TS：structural typing，class 不寫 implements 也行
+interface Shape { area(): number }
+class Circle { constructor(public r: number) {} area() { return Math.PI * this.r ** 2 } }
+const shapes: Shape[] = [new Circle(5)];
+
+// 從 unknown 取值：只能用 typeof / instanceof 自己判斷
+function describe(v: unknown) {
+  if (typeof v === "string") return `字串 ${v}`;
+  if (v instanceof Circle) return `圓 ${v.area()}`;
+  // 沒辦法問「v 是不是 Shape」—— 介面在執行期不存在
+  return "未知";
+}
+```
+
+```go
+// Go：一樣是「方法對了就算」
+type Shape interface{ Area() float64 }
+type Circle struct{ R float64 }
+func (c Circle) Area() float64 { return math.Pi * c.R * c.R }
+shapes := []Shape{Circle{R: 5}}
+
+// 從 any 取值：型別 switch，連「是不是某個介面」都能問
+func describe(v any) string {
+	switch x := v.(type) {
+	case string:
+		return "字串 " + x
+	case Shape: // TS 做不到：介面在執行期也查得到
+		return fmt.Sprintf("形狀 %.2f", x.Area())
+	default:
+		return "未知"
+	}
+}
+```
+
+**心智轉換**：
+
+- **好消息：這章是 Go 最像 TS 的地方**。兩者都是 structural typing——「形狀對就算」，你在 TS 的直覺幾乎可以直接搬過來。
+- **`x.(T)` 不是 `as`**。TS 的 `as` 只是告訴編譯器「相信我」，執行期不檢查，錯了就默默帶著錯的值往下跑；Go 的 `x.(T)` 會**真的檢查**，錯了就 panic，所以要用 `v, ok := x.(T)`。
+- **Go 的 `any` 比較像 TS 的 `unknown`**。拿到 `any` 不能直接 `.Area()`，一定要先斷言成具體型別或介面；TS 的 `any` 那種「什麼都能點」的行為，Go 沒有。
+- **介面只放方法**。TS 習慣用 `interface User { name: string }` 描述資料形狀，在 Go 那是 `struct` 的工作；Go 的 interface 只描述「能做什麼」。
 
 ## 常見問題 (FAQ)
 

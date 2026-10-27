@@ -16,6 +16,7 @@ type Message struct {
 }
 
 // Broker 訊息代理（用 channel 實作的 Pub/Sub）
+// TS: 最像 Node 的 EventEmitter（同一個 process 內 pub/sub）；正式環境會換成 BullMQ / kafkajs / amqplib。差別：每個訂閱者拿到的是一條有緩衝的 channel，訊息會排隊等消費者來拿，而 EventEmitter 是 emit 當下同步呼叫 listener。
 type Broker struct {
 	mu          sync.RWMutex
 	subscribers map[string][]chan Message
@@ -36,6 +37,7 @@ func (b *Broker) Subscribe(topic string) <-chan Message {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
+	// TS: emitter.on(topic, handler)。差別：不是註冊 callback，而是回傳一條唯讀 channel（<-chan），由訂閱者自己用 for/select 去拉訊息。
 	ch := make(chan Message, b.bufferSize)
 	b.subscribers[topic] = append(b.subscribers[topic], ch)
 	slog.Debug("訂閱主題", "topic", topic, "subscribers", len(b.subscribers[topic]))
@@ -62,6 +64,7 @@ func (b *Broker) Publish(topic string, payload any) {
 		CreatedAt: time.Now(),
 	}
 
+	// TS: await queue.add(topic, payload)（BullMQ 會存進 Redis，不會因為消費者慢就丟）。差別：這裡 select + default 是「非阻塞送出」，buffer 滿了就直接丟棄，而且 process 一掛訊息全沒——教學用，不保證送達。
 	for _, ch := range b.subscribers[topic] {
 		select {
 		case ch <- msg:
@@ -81,6 +84,7 @@ func (b *Broker) Close() {
 	}
 	b.closed = true
 
+	// TS: emitter.removeAllListeners()。差別：close(ch) 會讓訂閱者的 `msg, ok := <-ch` 收到 ok=false，worker 因此知道「不會再有訊息」而結束迴圈。
 	for topic, subs := range b.subscribers {
 		for _, ch := range subs {
 			close(ch)
