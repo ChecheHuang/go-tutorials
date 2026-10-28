@@ -2,6 +2,8 @@
 
 > 52 堂課，從零到能獨立負責 Go 後端服務的工程師；第八階段補上 Go 底層與事故演練。
 > 搭配兩個實戰專案：部落格 API + 搶票系統。
+>
+> 🐳 想同時把 Docker 學熟？照 [LEARNING-PATH.md](LEARNING-PATH.md) 跟 docker-tutorials 交錯學。
 
 ## 課程總覽
 
@@ -320,6 +322,7 @@ graph LR
 ### Q: 哪些課需要外部服務？
 | 課程 | 需要的服務 | 如何啟動 |
 |------|-----------|---------|
-| 23 Docker | Docker Desktop | 需要安裝 |
+| 15 PostgreSQL | PostgreSQL | `docker run --name postgres -e POSTGRES_PASSWORD=mysecret -p 5432:5432 -d postgres:16`（Docker 用法見 [LEARNING-PATH.md](LEARNING-PATH.md) 階段 2） |
+| 23 Docker | Docker | 需要安裝（Windows 見 docker-tutorials 的 WINDOWS.md） |
 | 26 Redis | Redis Server | `docker run -p 6379:6379 redis`（搶票系統可選） |
 | 其他所有課 | 無 | 直接 `go run` |
