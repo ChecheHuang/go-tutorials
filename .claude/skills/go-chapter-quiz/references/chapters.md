@@ -1,4 +1,8 @@
-# Go Tutorials 章節列表與核心考點
+# Go Tutorials 章節列表與核心考點（52 堂）
+
+> 主線 = **部落格專案**（`internal/`、`cmd/`，01–42 逐步建構）；進階 = **搶票系統**（`ticket-system/`）與 Go 底層 / 事故演練（43–52）。
+> 章節內容在 `tutorials/{XX-目錄名}/`，每章有 `README.md`（含「對照 TypeScript」段落）、`STORY.md`（故事版），多數有可跑的 `main.go`。
+> 範例程式碼性質：多數章節 `main.go` **可實跑**；15 postgresql、26 redis、30 grpc、32 message-queue、35 prometheus、37 opentelemetry 的 `main.go` 為了免裝外部服務而用純 Go **模擬**，真實寫法在該章 README——出這些章的程式碼題以 README 為準。23 docker、34 cicd、38 kubernetes 沒有 `main.go`，改讀 README 與 `Dockerfile` / `deployment.yaml`。
 
 ## 基礎語法
 
@@ -91,3 +95,30 @@
 | 50 | incident-deadlock | 事故：死鎖 | 加鎖順序、Mutex 不可重入、goroutine dump 判讀、deadlock 偵測的限制、逾時保護 |
 | 51 | incident-cascading-failure | 事故：連鎖失敗與容量估算 | timeout、退避+jitter、重試預算、熔斷、bulkhead、load shedding、Little's Law、p99 |
 | 52 | code-review | Code Review 實戰 | check-then-act 競態、事件重播、GORM 查詢陷阱、業務規則缺漏、blocking vs nit、review comment 寫法 |
+
+## 「建議下一步」相依對照（答錯 → 建議複習）
+
+- 04 structs-methods 錯 → 複習 05 pointers；往後接 06 interfaces
+- 05 pointers 錯 → 複習 01 variables-types（zero value）；往後接 04 structs-methods（pointer receiver）、45 escape-analysis
+- 06 interfaces 錯 → 複習 04 structs-methods（method set）；往後接 10 clean-architecture、19 testing（mock interface）、46 go-gotchas（nil interface）
+- 07 error-handling 錯 → 複習 03 functions（多回傳值）；往後接 16 error-wrapping
+- 09 slices-maps 錯 → 複習 05 pointers；往後接 46 go-gotchas（共用底層陣列、map 併發寫）、49 incident-memory-growth
+- 10 clean-architecture 錯 → 複習 06 interfaces；往後接 29 clean-arch-advanced、31 wire
+- 12/17 gin-framework/middleware 錯 → 複習 11 http-basics（Handler interface）；往後接 18 jwt-auth
+- 14 gorm-database 錯 → 複習 13 json-binding（struct tag）；往後接 28 database-advanced、48 incident-db-pool
+- 16 error-wrapping 錯 → 複習 07 error-handling；往後接 17 middleware（統一錯誤回應）
+- 19 testing 錯 → 複習 06 interfaces；往後接 22 benchmark
+- 24 generics 錯 → 複習 06 interfaces
+- 25 goroutines 錯 → 複習 03 functions（閉包）；往後接 43 gmp-scheduler、46 go-gotchas、47 incident-goroutine-leak、50 incident-deadlock
+- 26 redis 錯 → 往後接 28 database-advanced、42 distributed-consistency
+- 28 database-advanced 錯 → 複習 14 gorm-database；往後接 48 incident-db-pool
+- 32/33 message-queue/cqrs 錯 → 複習 25 goroutines（channel）；往後接 42 distributed-consistency
+- 35/36/37 可觀測性錯 → 複習 21 structured-logging；往後接 47–49 事故演練
+- 39 circuit-breaker 錯 → 複習 40 failure-modeling；往後接 41 high-availability、51 incident-cascading-failure
+- 43 gmp-scheduler 錯 → 複習 25 goroutines；往後接 47 incident-goroutine-leak
+- 44/45 garbage-collector/escape-analysis 錯 → 複習 05 pointers、22 benchmark；往後接 49 incident-memory-growth
+- 47 incident-goroutine-leak 錯 → 複習 25 goroutines、36 pprof
+- 48 incident-db-pool 錯 → 複習 14 gorm-database、28 database-advanced
+- 50 incident-deadlock 錯 → 複習 25 goroutines、46 go-gotchas
+- 51 incident-cascading-failure 錯 → 複習 39 circuit-breaker、40 failure-modeling、41 high-availability
+- 52 code-review 錯 → 複習 46 go-gotchas、28 database-advanced
