@@ -34,7 +34,7 @@
 
 ## 各階段細節
 
-每個階段最後都有「**過關檢查**」：全部做得到再往下走。做不到就回頭補，或用 quiz skill（`go-chapter-quiz`／`docker-chapter-quiz`）測一下哪裡不熟。
+每個階段最後都有「**過關檢查**」：全部做得到再往下走。做不到就回頭補，或用 quiz skill（`chapter-quiz`／`docker-chapter-quiz`）測一下哪裡不熟。
 
 ### 階段 1：Go 01–14（語法與 Web 基礎）
 
